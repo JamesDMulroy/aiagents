@@ -116,7 +116,7 @@ pwsh -NoProfile -File .\bin\piece.ps1 -To opencode -Model coder `
      -BriefFile C:\src\myrepo\.tmp\slug-brief.md
 ```
 
-`-To` is `opencode` or an account alias. Exit codes: 0 passed, 1 check failed, 2 refused (too big, no quota, bad input), 3 stopped at a cap (split the piece), 4 worker error. Continue a failing piece with `-Session <id>`.
+`-To` is `opencode` or an account alias. `-Effort minimal|low|medium|high|xhigh` sets a Codex worker's reasoning effort. Exit codes: 0 passed, 1 check failed (or the worker changed none of `-Files`: result `no-change`), 2 refused (too big, no quota, bad input), 3 stopped at a cap (split the piece), 4 worker error. Continue a failing piece with `-Session <id>`.
 
 To stop agents from bypassing the gate, two optional guards are included:
 

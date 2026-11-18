@@ -20,13 +20,14 @@
 #        -BriefFile C:\src\myrepo\.tmp\slug-brief.md
 #   ... -Session <id from the last run> -Brief "test_slug fails on X; fix only Y"   (continue the piece)
 #
-# Exit: 0 check passed (or -Doc done) | 1 check failed | 2 refused (too big / no quota / bad input)
+# Exit: 0 check passed (or -Doc done) | 1 check failed or no-change | 2 refused (too big / no quota / bad input)
 #       3 stopped at a cap (split the piece) | 4 worker error
 # -Files is comma-separated (-Files a.py,b.py). No positional parameters, so a stray value errors.
 [CmdletBinding(PositionalBinding = $false)]
 param(
     [Parameter(Mandatory)][string]$To,
     [string]$Model,
+    [ValidateSet('', 'minimal', 'low', 'medium', 'high', 'xhigh')][string]$Effort = '',   # Codex reasoning effort
     [Parameter(Mandatory)][string]$Dir,
     [Parameter(Mandatory)][string[]]$Files,
     [string]$Check,
@@ -126,6 +127,9 @@ $prompt = $header + "`n" + $Brief.Trim()
 # ---- scope baseline (git repos) --------------------------------------------------
 function Get-Dirty { if (Test-Path -LiteralPath (Join-Path $Dir '.git')) { @(git -C $Dir status --porcelain 2>$null) } else { @() } }
 $before = Get-Dirty
+# SHA-256 of each -Files entry before the run, so a worker that changes none of them is caught.
+function Get-FileHashes { $h = [ordered]@{}; foreach ($f in $Files) { $p = Join-Path $Dir $f; $h[$f] = if (Test-Path -LiteralPath $p -PathType Leaf) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash } else { '' } }; $h }
+$hashBefore = Get-FileHashes
 
 # ---- launch: argument list only (no command strings); the prompt goes on stdin ----
 $psi = [Diagnostics.ProcessStartInfo]::new()
@@ -154,6 +158,7 @@ switch ($kind) {
         $psi.ArgumentList.Add('exec')
         if ($Session) { $psi.ArgumentList.Add('resume'); $psi.ArgumentList.Add($Session) }
         foreach ($a in @('--json', '--skip-git-repo-check')) { $psi.ArgumentList.Add($a) }
+        if ($Effort) { $psi.ArgumentList.Add('-c'); $psi.ArgumentList.Add("model_reasoning_effort=$Effort") }
         if ($Model) { $psi.ArgumentList.Add('-m'); $psi.ArgumentList.Add($Model) }
         $psi.ArgumentList.Add('-')   # read the prompt from stdin
     }
@@ -255,6 +260,8 @@ if ($Check -and -not $stop) {
     $checkOut = (($o.Result + $r.Result) -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 15) -join "`n"
 }
 if ($stop) { $result = 'stopped' } elseif ($code -ne 0 -and $result -ne 'pass') { $result = if ($result -eq 'fail') { 'fail' } else { 'error' } }
+$hashAfter = Get-FileHashes
+if (-not $Doc -and $result -eq 'pass' -and -not @($Files | Where-Object { $hashBefore[$_] -ne $hashAfter[$_] }).Count) { $result = 'no-change' }
 $after = Get-Dirty
 $norm = { param($l) ($l.Substring([Math]::Min(3, $l.Length)) -replace '^"|"$', '') -replace '/', '\' }
 $allowed = $Files | ForEach-Object { $_ -replace '/', '\' }
@@ -264,7 +271,7 @@ $outside = @($after | Where-Object { $before -notcontains $_ } | ForEach-Object 
 # ---- ledger + report ---------------------------------------------------------------------
 $ledger = Join-Path $env:LOCALAPPDATA 'AIAgents\pieces.jsonl'
 New-Item -ItemType Directory -Force -Path (Split-Path $ledger) | Out-Null
-$rec = [ordered]@{ at = (Get-Date).ToString('o'); to = $To; model = $Model; dir = $Dir; files = $Files; session = $sid
+$rec = [ordered]@{ at = (Get-Date).ToString('o'); to = $To; model = $Model; effort = $Effort; dir = $Dir; files = $Files; session = $sid
     steps = $steps; tokens = $tokens; secs = $secs; result = $result; stop = $stop; outside = $outside; briefChars = $Brief.Length }
 Add-Content -LiteralPath $ledger -Value ($rec | ConvertTo-Json -Compress -Depth 4)
 
@@ -272,5 +279,5 @@ if ($text.Count) { ($text | Select-Object -Last 3) -join "`n" | Write-Output }
 if ($stderr -and $result -in 'error', 'stopped') { "--- worker stderr (tail)"; ($stderr -split "`r?`n" | Where-Object { $_ } | Select-Object -Last 8) -join "`n" }
 if ($checkOut) { "--- check: $Check"; $checkOut }
 if ($outside) { "--- WARNING: edits outside -Files (review or revert): $($outside -join ', ')" }
-"piece: to=$To model=$Model steps=$steps tokens=$([int]($tokens/1000))k secs=$secs result=$result$(if ($stop) { " (${stop}: split the piece)" }) session=$sid"
-exit @{ pass = 0; done = 0; fail = 1; 'check-timeout' = 1; stopped = 3; error = 4 }[$result]
+"piece: to=$To model=$Model steps=$steps tokens=$([int]($tokens/1000))k secs=$secs result=$result$(if ($result -eq 'no-change') { ' (the worker changed none of -Files)' } elseif ($stop) { " (${stop}: split the piece)" }) session=$sid"
+exit @{ pass = 0; done = 0; fail = 1; 'no-change' = 1; 'check-timeout' = 1; stopped = 3; error = 4 }[$result]

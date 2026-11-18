@@ -37,6 +37,11 @@ Describe 'piece.ps1 refusals' {
         $r.Code | Should -Be 2
         $r.Text | Should -Match 'outside -Dir'
     }
+    It 'refuses an unknown -Effort value' {
+        $r = Invoke-Gate @('-To', 'worker', '-Dir', $script:Dir, '-Files', 'a.py', '-Check', 'exit 0', '-Brief', 'x', '-Effort', 'turbo')
+        $r.Code | Should -Not -Be 0
+        $r.Text | Should -Match 'Effort'
+    }
     It 'refuses a model id with shell characters' {
         $r = Invoke-Gate @('-To', 'worker', '-Model', "x'; calc; '", '-Dir', $script:Dir, '-Files', 'a.py', '-Check', 'exit 0', '-Brief', 'x')
         $r.Code | Should -Be 2

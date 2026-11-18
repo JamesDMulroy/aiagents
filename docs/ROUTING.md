@@ -53,3 +53,7 @@ Keep it under about 6000 characters. `bin/piece_guard.py` can enforce the `Files
 ## 6. Clean up
 
 After every batch, stop what you and your workers started (exact PIDs only, never by name), then run `aiagents reap`. Use `aiagents reap -helpers` to also end orphaned helper processes you own whose agent has exited.
+
+## Effort per job
+
+Name the reasoning effort as well as the model: low for reading and checks, medium for ordinary code, high only for design and integration. `piece.ps1 -Effort minimal|low|medium|high|xhigh` passes it to a Codex worker as `model_reasoning_effort`. A piece whose check passes but whose `-Files` are byte-for-byte unchanged is reported as `no-change` (exit 1), because a check that passed without the worker touching anything proves nothing.
