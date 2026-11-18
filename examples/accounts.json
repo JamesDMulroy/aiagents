@@ -1,0 +1,21 @@
+{
+  "accounts": [
+    {
+      "alias": "work",
+      "name": "Work",
+      "command": "claude",
+      "configDir": "~\\.claude-work",
+      "match": ["@example.com"],
+      "workerModel": "sonnet",
+      "fallback": "personal"
+    },
+    {
+      "alias": "personal",
+      "name": "Personal",
+      "command": "codex",
+      "configDir": "~\\.codex-personal",
+      "workerModel": "gpt-5-codex",
+      "fallback": "opencode"
+    }
+  ]
+}
