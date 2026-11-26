@@ -84,14 +84,19 @@ Describe 'No implicit UI launches' {
         Mock Start-Process { throw 'Unexpected process launch' }
         Mock Get-CimInstance { throw 'Unexpected process discovery' }
     }
-    It 'does not split a pane even with inherited legacy autopanel settings' {
-        $saved = $env:AIAGENTS_AUTOPANEL
+    It 'does not discover or launch anything outside Windows Terminal, even with legacy autopanel settings' {
+        $savedAutoPanel = $env:AIAGENTS_AUTOPANEL
+        $savedWtSession = $env:WT_SESSION
         try {
+            Remove-Item Env:WT_SESSION -ErrorAction SilentlyContinue
             $env:AIAGENTS_AUTOPANEL = '1'
-            Start-AiPanelHere
+            Start-AiPanelHere 3>$null
             Should -Invoke Start-Process -Times 0 -Exactly
             Should -Invoke Get-CimInstance -Times 0 -Exactly
-        } finally { $env:AIAGENTS_AUTOPANEL = $saved }
+        } finally {
+            if ($null -ne $savedAutoPanel) { $env:AIAGENTS_AUTOPANEL = $savedAutoPanel } else { Remove-Item Env:AIAGENTS_AUTOPANEL -ErrorAction SilentlyContinue }
+            if ($null -ne $savedWtSession) { $env:WT_SESSION = $savedWtSession } else { Remove-Item Env:WT_SESSION -ErrorAction SilentlyContinue }
+        }
     }
     It 'does not wrap provider commands or create their UI at hook registration' {
         $before = (Get-Command _codex-run).Definition

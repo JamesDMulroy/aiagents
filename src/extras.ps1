@@ -106,6 +106,8 @@ function Get-AiTop {
       Skip tab attribution (no process-tree snapshot at all).
     .PARAMETER Json
       Print a JSON array instead of returning objects.
+    .PARAMETER SampleSec
+      Number of seconds between CPU snapshots (default 1).
     #>
     [CmdletBinding()]
     param([int]$Count = 15, [switch]$NoGroup, [switch]$Json, [double]$SampleSec = 1.0)

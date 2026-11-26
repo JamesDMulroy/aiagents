@@ -2,7 +2,10 @@
 [CmdletBinding()]
 param([switch]$Admin, [switch]$NoPanel, [string]$Launch, [string]$LaunchB64, [double]$PanelSize = 0, [string]$TabToken,
       [string]$WtSession, [string]$WtProfileId, [switch]$SkipProfile)
-if ($LaunchB64) { $Launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($LaunchB64)) }
+if ($LaunchB64) {
+    try { $Launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($LaunchB64)) }
+    catch { throw "-LaunchB64 must be Base64 of UTF-8 text: $($_.Exception.Message)" }
+}
 # The Admin tab's elevated shell starts through sudo with a fresh environment;
 # restore the tab's Windows Terminal identity so both tabs behave the same.
 $wtId = '^\{?[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}?$'
@@ -12,12 +15,13 @@ if ($Admin) { throw 'Open the AI PowerShell (Admin) Windows Terminal profile for
 # ============================================================================
 # AI PowerShell - the fork's per-session init
 # ============================================================================
+# -Launch/-LaunchB64 run as PowerShell in this shell; they come from your own Terminal profile and are trusted input.
 # This is what makes an "AI PowerShell" shell distinct from a normal one. It is
 # NOT loaded by your normal tabs - it runs only when you open the fork (the
 # "AI PowerShell" Windows Terminal profile, or `aipwsh`). It layers the AIAgents
 # toolkit on top of your usual PowerShell:
 #
-#   1. loads your normal profile, so your account aliases (e.g. `cw`) and everything else still work
+#   1. loads your normal profile, so your account aliases and everything else still work
 #   2. marks this shell as the AI shell ($env:AIAGENTS_TAB)
 #   3. imports the AIAgents module ONCE for the shared provider-neutral view;
 #      aliases and module import do not open tabs or register launch hooks

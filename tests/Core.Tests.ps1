@@ -60,6 +60,43 @@ Describe '_ai-json-write' {
     }
 }
 
+Describe '_ai-mask-secrets' {
+    It 'keeps masking the existing key, token, secret and password forms' {
+        _ai-mask-secrets 'api_key=alpha token:bravo secret charlie password=delta' | Should -Be 'api_key=*** token:*** secret *** password=***'
+    }
+    It 'masks URL query values for every supported name' {
+        _ai-mask-secrets 'https://host/path?key=one&token=two&sig=three&secret=four&password=five&access_token=six' | Should -Be 'https://host/path?key=***&token=***&sig=***&secret=***&password=***&access_token=***'
+    }
+    It 'masks every supported raw token prefix' {
+        _ai-mask-secrets 'sk-12345678 sk-ant-12345678 ghp_12345678 gho_12345678 github_pat_12345678 xoxb-12345678 xoxp-12345678 AKIA12345678 AIza12345678' | Should -Be 'sk-*** sk-ant-*** ghp_*** gho_*** github_pat_*** xoxb-*** xoxp-*** AKIA*** AIza***'
+    }
+    It 'masks x-api-key header values' {
+        _ai-mask-secrets "x-api-key: XXXXXXXXXXXX`r`nOther: visible" | Should -Be "x-api-key: ***`r`nOther: visible"
+    }
+    It 'leaves a plain path unchanged' {
+        _ai-mask-secrets 'C:\Users\person\project\src' | Should -Be 'C:\Users\person\project\src'
+    }
+}
+
+Describe '_ai-model-families' {
+    It 'uses the public defaults when no config exists' {
+        Remove-Item -LiteralPath (Join-Path $script:Scratch 'AIAgents\config.json') -Force -ErrorAction SilentlyContinue
+        @(_ai-model-families) | Should -Be @('Opus', 'Sonnet', 'Haiku')
+    }
+    It 'reads configured model families' {
+        $path = Join-Path $script:Scratch 'AIAgents\config.json'
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+        Set-Content -LiteralPath $path -Value '{"modelFamilies":["Opus","Zeta"]}'
+        @(_ai-model-families) | Should -Be @('Opus', 'Zeta')
+    }
+    It 'uses the public defaults when modelFamilies is not an array' {
+        $path = Join-Path $script:Scratch 'AIAgents\config.json'
+        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
+        Set-Content -LiteralPath $path -Value '{"modelFamilies":"x"}'
+        @(_ai-model-families) | Should -Be @('Opus', 'Sonnet', 'Haiku')
+    }
+}
+
 Describe '_ai-ancestors and _ai-tab-root' {
     BeforeAll {
         $t0 = Get-Date '2026-09-29 10:00:00'
@@ -105,7 +142,8 @@ Describe 'shared snapshot' {
     It 'ignores a recent snapshot made by the old positional title mapper' {
         $f = Join-Path $script:Scratch 'AIAgents\agents.json'
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $f))
-        Set-Content -LiteralPath $f -Value '{"at":"2026-10-09T10:00:00Z","agents":[{"Pid":41148,"TabName":"my-project~"}]}'
+        $at = (Get-Date).ToUniversalTime().AddSeconds(-30).ToString('o')
+        Set-Content -LiteralPath $f -Value ('{"at":"' + $at + '","agents":[{"Pid":41148,"TabName":"my-project~"}]}')
         _ai-snapshot-read -MaxAgeSec 300 | Should -BeNullOrEmpty
     }
     It 'returns a fresh process walk when the shared cache cannot be replaced' {
@@ -163,6 +201,7 @@ Describe 'Protect-AiSession' {
 
 Describe 'Stop-AiAgent binding' {
     It 'accepts piped agents by Pid property and does not throw on an empty pipeline' {
+        Mock Get-AiAgent { @() }
         { @() | Stop-AiAgent -WhatIf } | Should -Not -Throw
         { Get-AiAgent -Orphans | Stop-AiAgent -WhatIf } | Should -Not -Throw
     }

@@ -12,7 +12,11 @@ const {SessionTelemetry}=require('../src/session-telemetry.cjs');
 const {TerminalInput}=require('../src/terminal-input.cjs');
 const telemetry=new SessionTelemetry();
 const root=path.resolve(__dirname,'..');
-const pwsh=path.join(process.env.ProgramFiles,'PowerShell','7','pwsh.exe');
+function resolvePwsh(){
+ const configured=process.env.AIAGENTS_PWSH,fallback=path.join(process.env.ProgramFiles||'','PowerShell','7','pwsh.exe');
+ return configured&&fs.existsSync(configured)?configured:fs.existsSync(fallback)?fallback:'pwsh.exe';
+}
+const pwsh=resolvePwsh();
 const args=process.argv.slice(2),smoke=args.includes('--smoke');
 const launchIndex=args.indexOf('--launch-b64');
 if(launchIndex!==-1){

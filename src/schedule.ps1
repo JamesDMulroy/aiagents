@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 # ============================================================================
 # Timers and cron for the shell
 # ============================================================================
@@ -13,9 +13,7 @@
 $script:AiJobDir       = Join-Path $env:LOCALAPPDATA 'AIAgents\jobs'
 $script:AiJobLogDir    = Join-Path $env:LOCALAPPDATA 'AIAgents\jobs\logs'
 $script:AiSchedState   = Join-Path $env:LOCALAPPDATA 'AIAgents\scheduler.json'
-# Working directory for every detached pwsh we launch (daemon and silent jobs).
-# Its path puts the literal token 'keepalive' on the command line, which the
-# global Stop-hook reaper treats as "spare this parentless idle pwsh".
+# Working directory for detached workers. The folder name contains 'keepalive' so process reapers that honour that token leave scheduled work alone.
 $script:AiKeepaliveDir = Join-Path $env:LOCALAPPDATA 'AIAgents\keepalive'
 $script:AiJobLogKeep   = 0           # preserve logs unless an owner supplies retention
 $script:AiSkipLogged   = @{}         # job id -> last time a skip was logged (throttle)
@@ -407,8 +405,42 @@ function New-AiCron {
       aicron "0 9 * * 1-5" -Claude "morning standup notes"     # weekdays 09:00
       aicron "*/15 * * * *" -Command "git fetch"
       aicron "0 8 * * MON-FRI" -Codex "standup" -MaxRuns 10
+    .PARAMETER Command
+      Run this raw PowerShell command as written.
+    .PARAMETER Claude
+      Run this prompt with the Claude CLI.
+    .PARAMETER Codex
+      Run this prompt with the Codex CLI.
+    .PARAMETER Resume
+      Resume a Claude session or the exact Codex session UUID.
+    .PARAMETER ClaudeModel
+      Select the Claude CLI model.
+    .PARAMETER CodexModel
+      Select the Codex CLI model.
+    .PARAMETER CodexHome
+      Set CODEX_HOME to this absolute path for Codex.
+    .PARAMETER TargetPid
+      Send Codex text to this live Codex process ID.
+    .PARAMETER Submit
+      Submit live-PID text with enter, tab, or auto.
+    .PARAMETER SessionId
+      Exact Codex session UUID, required for -Submit auto.
+    .PARAMETER Full
+      Run in a visible Terminal tab; requires -MaxRuns for cron jobs.
+    .PARAMETER Name
+      Optional label for the scheduled job.
+    .PARAMETER Cwd
+      Working directory for each job run; defaults to the current directory.
+    .PARAMETER Unsafe
+      Add the CLI's own approval and sandbox bypass flag.
     .PARAMETER MaxRuns
       Stop (state 'done') after this many fires. Required with -Full.
+    .EXAMPLE
+      New-AiCron '0 9 * * 1-5' -Claude 'Summarize my calendar'
+      Run the Claude prompt on weekdays at 09:00.
+    .EXAMPLE
+      New-AiCron '*/30 * * * *' -Command 'Get-Date' -Name clock -Cwd "$HOME\projects"
+      Run the PowerShell command every 30 minutes from your projects folder.
     #>
     [CmdletBinding()]
     param(
@@ -536,12 +568,7 @@ function Invoke-AiJob {
         } else { throw 'AI PowerShell tab launcher is unavailable.' }
         return -1 # accepted visible launch; its shell PID belongs to Terminal
     }
-    # Silent: a hidden pwsh runs the command, output to the job log.
-    # "No window" depends entirely on _ai-spawn-detached hiding the OUTER
-    # pwsh at creation time. It did not, until 2026-09-29: this outer host
-    # was the console the owner saw flash every 2 minutes, even for jobs
-    # whose own command was already a hidden wscript wrapper. Wrapping the
-    # command more tightly can never fix that -- the flash is this launcher.
+    # No window: _ai-spawn-detached must hide the outer pwsh at creation; wrapping the inner command cannot fix a visible outer host.
     [void](_ai-job-dir)
     $log = Join-Path $script:AiJobLogDir "$($Job.Id)-$ts.log"
     $logSq = _ai-sq $log

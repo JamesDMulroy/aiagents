@@ -3,7 +3,7 @@ const fs=require('node:fs');
 // Disk-backed scrollback: only the requested viewport is read into memory.
 // The separate fixed-width index avoids scanning or retaining the whole log.
 class TerminalHistory {
- constructor(file){this.file=file;this.count=0;this.bytes=0;this.queue=Promise.resolve();}
+ constructor(file){this.file=file;fs.writeFileSync(file,'');fs.writeFileSync(file+'.idx','');this.count=0;this.bytes=0;this.queue=Promise.resolve();}
  append(rows){
   if(!rows.length)return this.queue;
   this.queue=this.queue.then(async()=>{

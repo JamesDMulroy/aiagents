@@ -4,6 +4,7 @@ BeforeAll {
     $script:Repo = Split-Path -Parent $PSScriptRoot
     . (Join-Path $script:Repo 'src\agents.ps1')
     . (Join-Path $script:Repo 'src\relay.ps1')
+    function _ai-sq { param([string]$Text) return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$Text) + "'" }
     function Test-AiSilent { $false }
     function Capture-Node { $script:NodeArgs = @($args); $global:LASTEXITCODE = 7 }
     function Capture-Cli { $script:CliArgs = @($args); $script:CliInput = @($input); $global:LASTEXITCODE = 3 }
@@ -69,6 +70,16 @@ Describe 'Timestamp relay decision' {
         $list[2] | Should -Be ''
         $list[3] | Should -Be 'q"x'
         $list[4] | Should -Be "it's"
+    }
+}
+
+Describe 'Timestamp relay stub text' {
+    It 'parses and preserves a command name containing a Unicode quote' {
+        $name = "claude`u{2019}cli"
+        $text = _ai-relay-stub-text -CommandName $name
+        { [scriptblock]::Create($text) } | Should -Not -Throw
+        $stub = [scriptblock]::Create($text)
+        $stub.Ast.Find({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] -and $node.Value -ceq $name }, $true).Value | Should -BeExactly $name
     }
 }
 

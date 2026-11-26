@@ -23,14 +23,27 @@ function Get-AiPythonw {
     throw 'AIAgents: pythonw.exe not found (install Python 3 from python.org, or set AIAGENTS_PYTHONW).'
 }
 
-# The pwsh.exe that background workers run: $env:AIAGENTS_PWSH, else this process's own
-# pwsh when it is PowerShell 7, else the default install path.
+# Resolve the pwsh.exe that background workers run.
 function Get-AiPwsh {
     [CmdletBinding()] param()
     if ($env:AIAGENTS_PWSH -and (Test-Path -LiteralPath $env:AIAGENTS_PWSH -PathType Leaf)) { return $env:AIAGENTS_PWSH }
     $self = try { (Get-Process -Id $PID).Path } catch { $null }
     if ($self -and $self -match '\\pwsh\.exe$') { return $self }
-    return (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe')
+    $default = Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'
+    if (Test-Path -LiteralPath $default -PathType Leaf) { return $default }
+    $onPath = Get-Command pwsh.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($onPath -and -not $onPath.Source.StartsWith((Get-Location).ProviderPath + '\', [StringComparison]::OrdinalIgnoreCase)) { return $onPath.Source }
+    throw 'AIAgents: pwsh.exe (PowerShell 7) not found; install it or set AIAGENTS_PWSH.'
+}
+
+function _ai-worker-args {
+    param([Parameter(Mandatory)][string]$Broker, [Parameter(Mandatory)][string]$Pwsh,
+        [Parameter(Mandatory)][string]$Encoded, [Parameter(Mandatory)][string]$WorkingDirectory)
+    foreach ($value in @($Broker, $Pwsh, $WorkingDirectory)) {
+        if ($value.Contains('"')) { throw 'Invalid quote in background worker path.' }
+    }
+    $quotedDirectory = $WorkingDirectory -replace '(\\+)$', '$1$1'
+    return '"{0}" "{1}" {2} "{3}"' -f $Broker, $Pwsh, $Encoded, $quotedDirectory
 }
 
 function Start-AiHiddenWorker {
@@ -40,14 +53,8 @@ function Start-AiHiddenWorker {
     $pwsh = Get-AiPwsh
     $broker = Join-Path (Split-Path -Parent $PSScriptRoot) 'bin\hidden-worker.pyw'
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
-    # Windows paths cannot contain double quotes. Reject invalid input rather
-    # than allowing it to become a second command or argument.
-    foreach ($value in @($pythonw, $broker, $pwsh, $WorkingDirectory)) {
-        if ($value.Contains('"')) { throw 'Invalid quote in background worker path.' }
-    }
-    # Doubling trailing backslashes preserves a root directory inside quotes.
-    $quotedDirectory = $WorkingDirectory -replace '(\\+)$', '$1$1'
-    $line = '"{0}" "{1}" "{2}" {3} "{4}"' -f $pythonw, $broker, $pwsh, $encoded, $quotedDirectory
+    if ($pythonw.Contains('"')) { throw 'Invalid quote in background worker path.' }
+    $line = '"{0}" {1}' -f $pythonw, (_ai-worker-args -Broker $broker -Pwsh $pwsh -Encoded $encoded -WorkingDirectory $WorkingDirectory)
     $startup = New-CimInstance -ClassName Win32_ProcessStartup -Namespace root/cimv2 -ClientOnly -Property @{ ShowWindow = [uint16]0 } -ErrorAction Stop
     $result = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $line; ProcessStartupInformation = $startup } -ErrorAction Stop
     if ($result.ReturnValue -ne 0 -or -not $result.ProcessId) { throw "AIAgents: hidden broker failed to start (WMI $($result.ReturnValue))." }

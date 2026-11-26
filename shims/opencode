@@ -3,5 +3,6 @@
 here=$(cd "$(dirname "$0")" && pwd)
 python -I "$here/ai_gate_check.py" opencode "$@"
 [ $? -eq 2 ] && exit 2
-for p in $(which -a opencode 2>/dev/null); do case "$p" in "$here"/*) ;; *) exec "$p" "$@" ;; esac; done
+real=$(which -a opencode 2>/dev/null | grep -v -F "$here/" | head -n 1)
+[ -n "$real" ] && exec "$real" "$@"
 echo "opencode: not found on PATH" >&2; exit 127

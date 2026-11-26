@@ -498,6 +498,9 @@ function Get-AiUsage {
     .PARAMETER Async
       Kick off a background refresh when the cache is stale, and return whatever
       the cache has right now. Used by the live panel so a render never blocks.
+    .PARAMETER TtlSec
+      A positive value overrides the cache TTL in seconds; zero or a negative
+      value uses the default.
     #>
     [CmdletBinding()]
     param([switch]$Refresh, [switch]$Async, [int]$TtlSec = 0)

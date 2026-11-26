@@ -1,7 +1,7 @@
 # AI PowerShell timestamp relay - a function of the app, no wrapper scripts.
 #
-# In an interactive AI PowerShell tab, when the user (or any alias/function such
-# as an account alias such as `cw`) starts an AI CLI executable, this session-level hook runs
+# In an interactive AI PowerShell tab, when the user (or an alias/function such as
+# an account alias) starts an AI CLI executable, this session-level hook runs
 # that executable inside bin\terminal-host.cjs --relay so every message bullet
 # gets a first-seen time stamp ("* 01:52:13 message"). Nothing is wrapped or
 # replaced at registration time: Enable-AiTimestampRelay only installs a command
@@ -154,6 +154,14 @@ function _ai-relay-run {
     } finally { $script:AiRelayBusy-- }
 }
 
+function _ai-relay-stub-text {
+    param([string]$CommandName)
+    $q = _ai-sq $CommandName
+    return "`$ai_pipe = `$MyInvocation.PipelineLength -gt 1`n" +
+        "if (`$MyInvocation.ExpectingInput) { `$input | _ai-relay-run -CommandName $q -Arguments `$args -InPipeline `$ai_pipe }`n" +
+        "else { _ai-relay-run -CommandName $q -Arguments `$args -InPipeline `$ai_pipe }"
+}
+
 function Enable-AiTimestampRelay {
     <#.SYNOPSIS Route AI CLI launches in this interactive AI PowerShell tab through the timestamp host.
     Installs a command-lookup hook only; nothing is wrapped until a CLI is invoked.#>
@@ -179,11 +187,8 @@ function Enable-AiTimestampRelay {
                 $shadow = Get-Command -Name $commandName -CommandType Alias, Function, Filter, Cmdlet -ErrorAction Ignore
                 if ($shadow) { return }
             }
-            $q = $commandName.Replace("'", "''")
             $eventArgs.CommandScriptBlock = $script:AiRelayModule.NewBoundScriptBlock([scriptblock]::Create(
-                "`$ai_pipe = `$MyInvocation.PipelineLength -gt 1`n" +
-                "if (`$MyInvocation.ExpectingInput) { `$input | _ai-relay-run -CommandName '$q' -Arguments `$args -InPipeline `$ai_pipe }`n" +
-                "else { _ai-relay-run -CommandName '$q' -Arguments `$args -InPipeline `$ai_pipe }"))
+                (_ai-relay-stub-text -CommandName $commandName)))
             $eventArgs.StopSearch = $true
         } catch { } finally { $script:AiRelayBusy-- }
     }

@@ -50,8 +50,10 @@ STILL_ACTIVE = 259
 kernel.AttachConsole.argtypes = [wintypes.DWORD]
 kernel.AttachConsole.restype = wintypes.BOOL
 kernel.FreeConsole.restype = wintypes.BOOL
-kernel.GetStdHandle.argtypes = [wintypes.DWORD]
-kernel.GetStdHandle.restype = wintypes.HANDLE
+kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                               wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                               wintypes.HANDLE]
+kernel.CreateFileW.restype = wintypes.HANDLE
 kernel.WriteConsoleInputW.argtypes = [wintypes.HANDLE, ctypes.POINTER(InputRecord),
                                       wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
 kernel.WriteConsoleInputW.restype = wintypes.BOOL
@@ -243,15 +245,18 @@ def main():
         verify_live_codex(process)
         if not kernel.AttachConsole(args.pid):
             raise OSError(ctypes.get_last_error(), "AttachConsole failed")
+        handle = None
         try:
-            handle = kernel.GetStdHandle(wintypes.DWORD(-10).value)
-            if not handle or handle == wintypes.HANDLE(-1).value:
-                raise OSError(ctypes.get_last_error(), "GetStdHandle failed")
+            handle = kernel.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)
+            if handle == wintypes.HANDLE(-1).value:
+                raise OSError(ctypes.get_last_error(), "CreateFileW CONIN$ failed")
             text_count = send(handle, message)
             time.sleep(1.0)  # Codex can treat a burst as paste; submit separately
             submit_count = send(handle, "\r" if submit == "enter" else "\t")
             outcome.update(ok=True, text_events=text_count, submit_events=submit_count, submit=submit)
         finally:
+            if handle and handle != wintypes.HANDLE(-1).value:
+                kernel.CloseHandle(handle)
             kernel.FreeConsole()
     except Exception as error:
         outcome.update(ok=False, error=str(error))

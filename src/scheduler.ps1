@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 # ============================================================================
 # The scheduler process
 # ============================================================================
@@ -43,9 +43,22 @@ function _ai-sched-config {
         $cf = Join-Path $env:LOCALAPPDATA 'AIAgents\config.json'
         if (Test-Path -LiteralPath $cf) {
             $j = Get-Content -LiteralPath $cf -Raw | ConvertFrom-Json
-            if ($null -ne $j.usageRefreshSec) { $c.UsageRefreshSec = [int]$j.usageRefreshSec }
-            if ($null -ne $j.keepaliveSec) { $c.KeepaliveSec = [int]$j.keepaliveSec }
-            if ($null -ne $j.minFreeMB) { $c.MinFreeMB = [int]$j.minFreeMB }
+            foreach ($key in @('usageRefreshSec', 'keepaliveSec', 'minFreeMB')) {
+                $value = $j.$key
+                if ($null -eq $value) { continue }
+                $parsed = 0
+                $validInteger = [int]::TryParse([string]$value, [ref]$parsed)
+                $validRange = if ($key -eq 'minFreeMB') { $parsed -ge 0 -and $parsed -le 1048576 } else { $parsed -ge 1 -and $parsed -le 86400 }
+                if ($validInteger -and $validRange) {
+                    switch ($key) {
+                        'usageRefreshSec' { $c.UsageRefreshSec = $parsed }
+                        'keepaliveSec' { $c.KeepaliveSec = $parsed }
+                        'minFreeMB' { $c.MinFreeMB = $parsed }
+                    }
+                } else {
+                    _ai-sched-log "config.json invalid $key; keeping default"
+                }
+            }
         }
     } catch { _ai-sched-log "config.json unreadable: $($_.Exception.Message)" }
     return $c
@@ -230,28 +243,19 @@ function Stop-AiScheduler {
 function Register-AiSchedulerAtLogon {
     <#
     .SYNOPSIS
-      OPTIONAL: survive a full reboot. The reap-proof WMI daemon needs nothing -
-      it is started on demand and cannot be killed by an AI shell. A process
-      cannot outlive a reboot on its own, though, so persisting across one needs
-      a logon hook. This registers a minimal one that runs pwsh under
-      `conhost.exe --headless` (no console is ever created, so nothing can
-      flash), with a hidden task setting and an interactive-logon principal (the
-      task only runs while you are logged on, which is what at-logon means).
-      No VBS, no third-party script. The command line carries the 'keepalive'
-      working directory so the global reaper spares the daemon. Skip it if you
-      do not need reboot persistence.
+      Registers a logon task that starts the pythonw hidden-worker broker. The broker runs pwsh without a console, allowing the scheduler to survive a reboot while you are logged on.
+      Skip this if reboot persistence is not needed.
     #>
     [CmdletBinding()] param()
     $moduleRoot = Split-Path -Parent $PSScriptRoot
     $manifest = Join-Path $moduleRoot 'AIAgents.psd1'
-    $pwsh = (Get-Process -Id $PID).Path
-    if (-not $pwsh -or $pwsh -notmatch 'pwsh') { $pwsh = "$env:ProgramFiles\PowerShell\7\pwsh.exe" }
+    $pwsh = Get-AiPwsh
     $pythonw = Get-AiPythonw
     $broker = Join-Path $moduleRoot 'bin\hidden-worker.pyw'
     $keep = _ai-keepalive-dir
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("Import-Module $(_ai-sq $manifest) -DisableNameChecking; Start-AiSchedulerLoop"))
     $taskName = 'AIAgents Scheduler'
-    $taskArgs = '-I "' + $broker + '" "' + $pwsh + '" ' + $enc + ' "' + $keep + '"'
+    $taskArgs = '-I ' + (_ai-worker-args -Broker $broker -Pwsh $pwsh -Encoded $enc -WorkingDirectory $keep)
     $action = New-ScheduledTaskAction -Execute $pythonw -Argument $taskArgs -WorkingDirectory $keep
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
     $settings = New-ScheduledTaskSettingsSet -Hidden -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero)

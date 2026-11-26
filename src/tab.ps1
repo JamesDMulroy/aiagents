@@ -285,6 +285,13 @@ function Show-AiPanel {
       Render a single frame and return.
     .PARAMETER TabPid
       Watch this shell instead of resolving one from -SessionId.
+    .PARAMETER NoOthers
+      Hide the other AI tabs from the panel.
+    .PARAMETER NoUsage
+      Hide the usage box.
+    .PARAMETER Mode
+      Choose Live (default), which refreshes the panel, or Log, which prints
+      a snapshot and exits.
     #>
     [CmdletBinding()]
     param(
@@ -763,7 +770,18 @@ function _ai-panel-frame {
 }
 
 function Start-AiTab {
-    <#.SYNOPSIS Open an AI PowerShell tab in the existing terminal window.#>
+    <#
+    .SYNOPSIS
+      Open an AI PowerShell tab in the existing terminal window.
+    .PARAMETER Name
+      Tab name (default AI).
+    .PARAMETER Launch
+      PowerShell command to run in the new tab. Treat this input as trusted.
+    .PARAMETER PanelSize
+      Fraction of the terminal height for the panel, from 0 to 1 (default 0).
+    .PARAMETER Admin
+      Open the new tab with administrator privileges.
+    #>
     [CmdletBinding()]
     param([Parameter(Position=0)][string]$Name = 'AI', [string]$Launch, [double]$PanelSize = 0, [switch]$Admin)
     if ($PSBoundParameters.ContainsKey('Admin')) { Start-AiShell -Name $Name -Launch $Launch -PanelSize $PanelSize -Admin:$Admin }
@@ -784,20 +802,6 @@ function _ai-config-panel-size {
         if ($null -ne $cfg.panelSize) { $v = [double]$cfg.panelSize; if ($v -gt 0.05 -and $v -lt 0.9) { return $v } }
     } catch { }
     return 0.2
-}
-
-function _ai-launch-terminal {
-    param([string]$Executable, [string]$Arguments)
-    $psi = [Diagnostics.ProcessStartInfo]::new()
-    $psi.FileName = $Executable
-    $psi.Arguments = $Arguments
-    $psi.UseShellExecute = $false
-    $psi.CreateNoWindow = $true
-    $process = [Diagnostics.Process]::Start($psi)
-    try {
-        $process.WaitForExit()
-        if ($process.ExitCode -ne 0) { throw "Windows Terminal launch failed ($($process.ExitCode))." }
-    } finally { $process.Dispose() }
 }
 
 function _ai-split-current-pane {

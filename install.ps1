@@ -25,9 +25,6 @@
   ours), remove the Windows Terminal profile (only if this script created it),
   delete the state dir (unless -KeepState), clear the AIAGENTS_SILENT user env
   var, remove the Start Menu shortcut (only if this script created it).
-.PARAMETER StartMenuShortcut
-  Create an "AI PowerShell" Start Menu shortcut that opens the working pane and
-  footer together (silent pythonw launcher). Off by default.
 .PARAMETER ReplaceStatusLine
   Replace an existing Claude Code statusLine that is not this toolkit's (a backup
   is kept). Without it, a foreign status line is left alone.
@@ -36,7 +33,7 @@
 .PARAMETER SettingsPath
   Claude Code settings.json to edit (default ~/.claude/settings.json). For tests.
 .PARAMETER TerminalSettingsPath
-  Windows Terminal settings.json to edit (default: the packaged one). For tests.
+  Windows Terminal settings.json to edit. Defaults to the first Windows Terminal settings.json found (Store, Preview, unpackaged).
 .PARAMETER StateDir
   State dir (default %LOCALAPPDATA%\AIAgents). For tests.
 .EXAMPLE
@@ -51,7 +48,6 @@ param(
     [Parameter(ParameterSetName = 'Install')][switch]$Install,
     [Parameter(ParameterSetName = 'Install')][switch]$NoProfileBlock,
     [Parameter(ParameterSetName = 'Install')][switch]$WindowsTerminalProfile = $true,
-    [Parameter(ParameterSetName = 'Install')][switch]$StartMenuShortcut,
     [Parameter(ParameterSetName = 'Install')][switch]$ReplaceStatusLine,
     [Parameter(ParameterSetName = 'Uninstall', Mandatory)][switch]$Uninstall,
     [Parameter(ParameterSetName = 'Uninstall')][switch]$KeepState,
@@ -68,7 +64,16 @@ if (-not (Test-Path -LiteralPath $manifest)) { throw "AIAgents.psd1 not found ne
 
 if (-not $ProfilePath) { $ProfilePath = $PROFILE.CurrentUserAllHosts }
 if (-not $SettingsPath) { $SettingsPath = Join-Path $env:USERPROFILE '.claude\settings.json' }
-if (-not $TerminalSettingsPath) { $TerminalSettingsPath = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json' }
+if (-not $TerminalSettingsPath) {
+    $storeTerminalSettings = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
+    $terminalSettingsCandidates = @(
+        $storeTerminalSettings
+        (Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json')
+        (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json')
+    )
+    $TerminalSettingsPath = $terminalSettingsCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $TerminalSettingsPath) { $TerminalSettingsPath = $storeTerminalSettings }
+}
 if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'AIAgents' }
 $installRecord = Join-Path $StateDir 'install.json'     # what this script created, so -Uninstall removes only that
 $wtProfileName = 'AI PowerShell'
@@ -98,13 +103,13 @@ $END
 
 # ---- helpers ----------------------------------------------------------------
 function _ai-backup {
-    # Keep timestamped rollback copies; never silently prune owner history.
+    # Keep timestamped backups for rollback.
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return }
     Copy-Item -LiteralPath $Path -Destination "$Path.bak-aiagents-$(Get-Date -Format yyyyMMdd-HHmmssfffffff)"
     $leaf = Split-Path -Leaf $Path
     $olds = @(Get-ChildItem -LiteralPath (Split-Path -Parent $Path) -Filter "$leaf.bak-aiagents-*" -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
-    # Preserve rollback history; installation never prunes the owner's backups.
+    # Keep timestamped backups for rollback.
 }
 function _ai-read-json {
     # An empty or missing file is an empty object, not $null (ConvertFrom-Json
@@ -293,9 +298,8 @@ if (-not $SkipStatusLine) {
         } elseif ($cur -and $cur -notmatch 'claude\.ps1|claude-statusline' -and -not $ReplaceStatusLine) {
             Write-Host "claude status line left alone: $SettingsPath already has a status line that is not this toolkit's (use -ReplaceStatusLine to replace it)" -ForegroundColor Yellow
         } else {
-            # Keep whatever refresh interval the owner already chose; default to a lazy
-            # hour. Every render spawns one hidden pwsh per session, so a short
-            # interval times ten sessions is a resource storm (seen 2026-09-29).
+            # Keep a refresh interval you already set; default to a lazy one.
+            # Every render spawns one hidden pwsh per session, so avoid short intervals.
             $refresh = 3600
             try { if ($json.statusLine -and $json.statusLine.refreshInterval) { $refresh = [int]$json.statusLine.refreshInterval } } catch { }
             $json | Add-Member -NotePropertyName statusLine -NotePropertyValue ([pscustomobject]@{
@@ -321,7 +325,7 @@ if (-not $SkipStatusLine) {
 # module, hooks and panel). -File runs the script in the global scope, so what
 # it defines stays for the session. Matched by name; defaultProfile is never
 # touched. The record of whether WE created it is what lets -Uninstall remove
-# it without taking a profile the owner made by hand.
+# it without taking a profile you created by hand.
 if ($WindowsTerminalProfile) {
     if (Test-Path -LiteralPath $TerminalSettingsPath) {
         try {
@@ -358,7 +362,7 @@ if ($WindowsTerminalProfile) {
                     }
                     $mine | Add-Member -NotePropertyName hidden -NotePropertyValue ([bool]$spec.Footer) -Force
                     if ($spec.Footer) { $mine | Add-Member -NotePropertyName font -NotePropertyValue ([pscustomobject]@{size=10}) -Force }
-                    # The owner's prompt emits Terminal shell-integration marks;
+                    # Your prompt emits Terminal shell-integration marks;
                     # let clicks move the command-line cursor in both AI profiles.
                     $mine | Add-Member -NotePropertyName 'experimental.repositionCursorWithMouse' -NotePropertyValue $true -Force
                     $wt | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $TerminalSettingsPath -Encoding utf8
@@ -371,28 +375,6 @@ if ($WindowsTerminalProfile) {
         } catch { throw "Windows Terminal profile configuration failed: $($_.Exception.Message)" }
     } else {
         Write-Host 'Windows Terminal settings not found; profile installation skipped.' -ForegroundColor DarkGray
-    }
-}
-
-# The taskbar/Start Menu entry launches both panes in one wt.exe command. A
-# pane opened later with "-w 0" can land in a different Terminal window when
-# the shortcut has just created a new one.
-# Opt-in (-StartMenuShortcut). An existing shortcut this script did not create is left alone.
-if (-not $Uninstall -and $StartMenuShortcut) {
-    $rec = _ai-read-record
-    $ours = [bool]$rec.startMenuShortcut.created
-    if ((Test-Path -LiteralPath $aiShortcut) -and -not $ours) {
-        Write-Host "Start Menu shortcut exists and was not created by install.ps1 - left alone: $aiShortcut" -ForegroundColor Yellow
-    } elseif ($PSCmdlet.ShouldProcess($aiShortcut, 'Create AI PowerShell Start Menu shortcut')) {
-        . (Join-Path $root 'src\hidden.ps1')
-        $pythonw = Get-AiPythonw
-        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($aiShortcut)
-        $shortcut.TargetPath = $pythonw
-        $shortcut.Arguments = '"' + (Join-Path $root 'bin\open-aipwsh.pyw') + '" --window new'
-        $shortcut.WorkingDirectory = $env:USERPROFILE
-        $shortcut.Save()
-        $rec | Add-Member -NotePropertyName startMenuShortcut -NotePropertyValue ([pscustomobject]@{ created = $true; at = (Get-Date).ToString('o') }) -Force
-        _ai-write-record $rec
     }
 }
 

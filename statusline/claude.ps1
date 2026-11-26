@@ -145,7 +145,9 @@ if ($ctx.rate_limits) {
             model = "$($ctx.model.display_name)"
             rate_limits = $ctx.rate_limits
         } | ConvertTo-Json -Depth 6
-        [void](_sl_write_if_changed (Join-Path $stateDir "usage-claude-$account.json") $uj '"At":\s*"[^"]*",?' 60)
+        $safeAccount = ("$account" -replace '[^A-Za-z0-9._-]', '_').Trim('.')
+        if (-not $safeAccount) { $safeAccount = 'default' }
+        [void](_sl_write_if_changed (Join-Path $stateDir "usage-claude-$safeAccount.json") $uj '"At":\s*"[^"]*",?' 60)
         # the pre-account file would otherwise linger as a duplicate line
         $legacy = Join-Path $stateDir 'usage-claude.json'
         if ([IO.File]::Exists($legacy)) { [IO.File]::Delete($legacy) }

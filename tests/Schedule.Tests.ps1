@@ -11,6 +11,7 @@ BeforeAll {
     . (Join-Path $script:Repo 'src\agents.ps1')
     . (Join-Path $script:Repo 'src\hidden.ps1')
     . (Join-Path $script:Repo 'src\schedule.ps1')
+    . (Join-Path $script:Repo 'src\scheduler.ps1')
     # 2026-06-01 is a Monday; 2026-06-07 a Sunday
     $script:mon1 = [datetime]'2026-06-01 00:00'
     $script:tue2 = [datetime]'2026-06-02 00:00'
@@ -140,5 +141,20 @@ Describe '_ai-build-jobcmd quoting' {
 Describe 'New-AiTimer guards' {
     It 'refuses -Full with -Repeat unless -MaxRuns is given' {
         { New-AiTimer -In 1m -Repeat -Full -Command 'x' -WarningAction SilentlyContinue } | Should -Throw
+    }
+}
+
+Describe '_ai-sched-config ranges' {
+    It 'keeps the keepalive default for a negative value' {
+        $configDir = Join-Path $env:LOCALAPPDATA 'AIAgents'
+        New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $configDir 'config.json') -Value '{"keepaliveSec":-1}'
+        (_ai-sched-config).KeepaliveSec | Should -Be 600
+    }
+    It 'keeps the minFreeMB default for a non-numeric value' {
+        $configDir = Join-Path $env:LOCALAPPDATA 'AIAgents'
+        New-Item -ItemType Directory -Force -Path $configDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $configDir 'config.json') -Value '{"minFreeMB":"nope"}'
+        (_ai-sched-config).MinFreeMB | Should -Be 0
     }
 }

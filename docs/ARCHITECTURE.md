@@ -3,7 +3,8 @@
 | Source | Responsibility |
 | --- | --- |
 | `bin/aipwsh-init.ps1` | Installed native PowerShell startup, standard profile load, worker exclusion, compact footer launch |
-| `bin/terminal-host.cjs` | Experimental integrated host retained for comparison; not installed because its input and scroll behavior regressed |
+| `bin/terminal-host.cjs` | experimental, off by default |
+| `src/relay.ps1`, `src/terminal-*.cjs` | experimental, off by default |
 | `src/process-lifetime.cs` | In-process Windows Job Object ownership; no watcher or window management |
 | `AIAgents.psm1`, `AIAgents.psd1` | Module loading, explicit exports, quota-runspace disposal |
 | `src/tab.ps1` | Shared process tree and quota layout; explicit app composition |

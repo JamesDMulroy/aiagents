@@ -32,16 +32,16 @@ cd $HOME\src\aiagents
 npm ci            # optional: footer viewer and relay
 ```
 
-Nothing is changed on your machine until you run `install.ps1`. Preview it first:
+Importing the module writes only its own state under `%LOCALAPPDATA%\AIAgents` (set `AIAGENTS_SILENT=1` to skip even that). Your profile, Terminal and Claude settings change only when you run `install.ps1`. Preview it first:
 
 ```powershell
 .\install.ps1 -WhatIf
 .\install.ps1 -NoProfileBlock -SkipStatusLine     # Windows Terminal profiles only
 ```
 
-`install.ps1` backs up every file before editing it, only touches profiles and settings it created, leaves an existing Claude status line alone unless you pass `-ReplaceStatusLine`, and creates a Start Menu shortcut only with `-StartMenuShortcut`. `.\install.ps1 -Uninstall` removes only what it recorded.
+`install.ps1` backs up every file before editing it, only touches profiles and settings it created, leaves an existing Claude status line alone unless you pass `-ReplaceStatusLine`,. `.\install.ps1 -Uninstall` removes only what it recorded.
 
-## Quick start (fresh machine, PowerShell 7)
+## Experimental`r`n`r`nThe terminal host and relay are experimental, off by default, and not installed by `install.ps1`.`r`n`r`n## Quick start (fresh machine, PowerShell 7)
 
 ```powershell
 Import-Module $HOME\src\aiagents\AIAgents.psd1 -DisableNameChecking
@@ -53,6 +53,8 @@ aiagents timer 30m -Command "Write-Output 'check the build'"   # silent one-shot
 aiagents jobs                  # scheduled jobs
 aiagents reap                  # clear the toolkit's own strays
 ```
+
+`Get-Help <command> -Full` and `aiagents capabilities` list every command and flag.
 
 Without any configuration, the default logins in `~/.claude` and `~/.codex` are discovered automatically. Add an accounts file (below) when you have more than one login per CLI.
 
@@ -135,6 +137,8 @@ aiagents jobs ; aiagents log <id> ; aiagents remove <id>
 
 Jobs run in a hidden PowerShell under a kernel-owned job tree; their output is under `%LOCALAPPDATA%\AIAgents\workers`. Headless Claude and Codex jobs keep their normal permission prompts and sandbox, which usually means they can only read. Add `-unsafe` to a job only when it must edit files without approval. The scheduler refuses to run jobs from an elevated shell, and only runs job files owned by you.
 
+`-full` runs the job in a visible Terminal tab instead.
+
 A job can also deliver a follow-up into a live Codex console you own (`-pid <codex PID> -submit auto -sessionid <uuid> -codexhome <path>`). The target is pinned by PID and creation time and checked again just before writing. Verify the target before scheduling.
 
 ## Windows Terminal app ("AI PowerShell")
@@ -144,13 +148,46 @@ A job can also deliver a follow-up into a live Codex console you own (`-pid <cod
 ## Tests
 
 ```powershell
+Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser
 Invoke-Pester .\tests                  # Pester 5
 node --test tests\*.test.cjs           # after npm ci
-python -I tests\test_open_aipwsh.py
 ```
 
 Integration tests (`tests\*.integration.*`) start real hidden processes and need Python, Node or Codex installed. They clean up after themselves.
 
+## Troubleshooting
+
+- **pwsh not found:** set `AIAGENTS_PWSH` to the full path of `pwsh.exe`.
+- **pythonw not found:** install Python from python.org or set `AIAGENTS_PYTHONW` to the full path of `pythonw.exe`.
+- **No AI PowerShell profile in Terminal:** pass `-TerminalSettingsPath` to `install.ps1` with the path to your Terminal settings file.
+- **Scheduled job did not run:** check `%LOCALAPPDATA%\AIAgents\scheduler.log` and `jobs\logs`. Jobs never run from an elevated shell.
+- **State location and reset:** state lives under `%LOCALAPPDATA%\AIAgents`; use `aiagents clean` to clear state and `install.ps1 -Uninstall` to remove installation changes.
+
+
+## Aliases
+
+| Alias | Command and purpose |
+| --- | --- |
+| `agents` | `Show-AiAgent`: list running agents. |
+| `agentsw` | `Watch-AiAgent`: watch running agents. |
+| `tabname` | `Set-AiTabName`: name the current tab. |
+| `aitab` | `Start-AiTab`: open an AI tab. |
+| `aipanel` | `Start-AiPanelHere`: open an AI panel here. |
+| `panels` | `Start-AiPanelEverywhere`: open panels in all tabs. |
+| `usage` | `Show-AiUsage`: show account quota. |
+| `aitimer` | `New-AiTimer`: schedule a one-shot task. |
+| `aicron` | `New-AiCron`: schedule recurring work. |
+| `jobs` | `Show-AiJob`: list scheduled jobs. |
+| `scheduler` | `Show-AiJob`: list scheduled jobs. |
+| `aiagents` | `Invoke-AIAgents`: access module commands. |
+| `aipwsh` | `Start-AiShell`: start AI PowerShell. |
+| `watch` | `Watch-AiCommand`: watch a command. |
+| `top` | `Show-AiTop`: show top agent activity. |
+| `tabs` | `Show-AiTab`: show terminal tabs. |
+| `remind` | `Add-AiReminder`: schedule a reminder. |
+| `notes` | `Get-AiNote`: get notes. |
+
+These short names can clash with other modules; the full command names always work.
 ## Documentation
 
 - [docs/ROUTING.md](docs/ROUTING.md): choosing a model and worker per job, quota-aware fallback, briefing workers

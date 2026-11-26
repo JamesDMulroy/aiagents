@@ -14,7 +14,11 @@ const i = process.argv.findIndex(x => x === '--tab-pid' || x === '--tab-token');
 if ((!smoke && (i < 0 || !process.argv[i + 1])) || !process.stdin.isTTY || !process.stdout.isTTY)
   throw Error('The AI footer requires a Terminal pane and a tab identity.');
 const root = path.resolve(__dirname, '..');
-const pwsh = path.join(process.env.ProgramFiles, 'PowerShell', '7', 'pwsh.exe');
+function resolvePwsh() {
+  const configured = process.env.AIAGENTS_PWSH, fallback = path.join(process.env.ProgramFiles || '', 'PowerShell', '7', 'pwsh.exe');
+  return configured && fs.existsSync(configured) ? configured : fs.existsSync(fallback) ? fallback : 'pwsh.exe';
+}
+const pwsh = resolvePwsh();
 const feed = smoke ? null : spawn(pwsh, ['-NoProfile', '-NonInteractive', '-File', path.join(__dirname, 'footer-feed.ps1'),
   i >= 0 && process.argv[i] === '--tab-pid' ? '-TabPid' : '-TabToken', process.argv[i + 1]],
   {cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: {...process.env, AIAGENTS_SILENT: '1'}});

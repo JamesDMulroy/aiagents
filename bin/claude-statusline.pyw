@@ -1,6 +1,7 @@
 """Run Claude's status-line adapter without creating a console window."""
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -8,7 +9,9 @@ from pathlib import Path
 
 def main() -> int:
     root = Path(__file__).resolve().parents[1]
-    pwsh = Path(os.environ["ProgramFiles"]) / "PowerShell" / "7" / "pwsh.exe"
+    configured = os.environ.get("AIAGENTS_PWSH")
+    fallback = Path(os.environ.get("ProgramFiles", "")) / "PowerShell" / "7" / "pwsh.exe"
+    pwsh = configured if configured and Path(configured).is_file() else str(fallback) if fallback.is_file() else shutil.which("pwsh.exe") or "pwsh.exe"
     script = root / "statusline" / "claude.ps1"
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW

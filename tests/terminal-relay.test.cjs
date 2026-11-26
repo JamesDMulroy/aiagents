@@ -65,20 +65,16 @@ test('relay: child exit code other than 7 propagates (0 and 3)',async()=>{
  }
 });
 test('relay: child sees AIAGENTS_RELAY_ACTIVE and a full-height-minus-stamp PTY',async()=>{
- try{
-  const {output}=await run({extraEnv:{FAKE_MODE:'probe'},cols:100,rows:30});
-  const m=/PROBE 1 (\d+)x(\d+)/.exec(strip(output));
-  assert.ok(m,'probe output');
-  assert.equal(Number(m[1]),100-1-9,'viewport minus rail minus stamp width');
-  assert.equal(Number(m[2]),30,'full height, no footer rows');
- }finally{}
+ const {output}=await run({extraEnv:{FAKE_MODE:'probe'},cols:100,rows:30});
+ const m=/PROBE 1 (\d+)x(\d+)/.exec(strip(output));
+ assert.ok(m,'probe output');
+ assert.equal(Number(m[1]),100-1-9,'viewport minus rail minus stamp width');
+ assert.equal(Number(m[2]),30,'full height, no footer rows');
 });
 test('relay: Ctrl+C reaches the child as a byte',async()=>{
- try{
-  let sent=false;
-  const {exitCode}=await run({extraEnv:{FAKE_MODE:'ctrlc'},onData:(s,out,proc)=>{if(!sent&&strip(out).includes('READY>')){sent=true;proc.write('\x03');}}});
-  assert.equal(exitCode,42);
- }finally{}
+ let sent=false;
+ const {exitCode}=await run({extraEnv:{FAKE_MODE:'ctrlc'},onData:(s,out,proc)=>{if(!sent&&strip(out).includes('READY>')){sent=true;proc.write('\x03');}}});
+ assert.equal(exitCode,42);
 });
 test('relay: rejects a malformed encoded command',async()=>{
  const {exitCode}=await run({hostArgs:['--relay-b64','not base64!']});

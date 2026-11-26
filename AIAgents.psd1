@@ -4,7 +4,7 @@
     GUID              = 'b2f0c6de-6a4f-4a2e-9d1f-2a7c5f0e91a4'
     Author            = 'James Mulroy'
     Description       = 'Run many AI coding agents of any brand as one team: see every agent, track quota, gate oversized work and clean up after agents.'
-    PowerShellVersion = '7.0'
+    PowerShellVersion = '7.2'
 
     FunctionsToExport = @(
         'Get-AiAgent', 'Show-AiAgent', 'Watch-AiAgent', 'Stop-AiAgent', 'Get-AiAgentSnapshot'
@@ -29,7 +29,8 @@
     PrivateData = @{
         PSData = @{
             Tags       = @('ai', 'agents', 'claude', 'codex', 'observability', 'powershell')
-            ProjectUri = ''
+            ProjectUri = 'https://github.com/JamesDMulroy/aiagents'
+            LicenseUri = 'https://github.com/JamesDMulroy/aiagents/blob/main/LICENSE'
         }
     }
 }

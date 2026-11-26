@@ -1,6 +1,6 @@
-#requires -Version 7.0
+#requires -Version 7.2
 # AIAgents - cross-brand AI agent visibility for PowerShell.
-# See README.md. Load with:  Import-Module <repo>\AIAgents.psd1 -Global
+# Load with:  Import-Module <path-to-clone>\AIAgents.psd1 -DisableNameChecking
 
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
@@ -14,23 +14,13 @@ foreach ($f in 'hidden.ps1', 'process-snapshot.ps1', 'agents.ps1', 'accounts.ps1
     elseif ($f -ne 'extras.ps1') { Write-Warning "AIAgents: missing $p" }
 }
 
-# Import must be side-effect free for a silent caller (an AI's tool shell, the
-# status line, a job shell, the usage runspace): those used to register a "tab"
-# and rewrite protected.json on every import, which is where the state-dir
-# litter and mutex contention came from. Only an interactive shell registers
-# itself as a tab, protects its own chain, and wraps the launchers.
+# Import is side-effect free for silent callers; only an interactive shell registers itself as a tab and protects its own process chain.
 $interactive = $false
 try { $interactive = -not $global:AiStatusWorker -and -not (Test-AiSilent) } catch { $interactive = $false }
 if ($interactive) {
     try { Register-AiTab } catch { }
     try { Protect-AiSession } catch { }
-    # The launch hook (wrapping claude/codex/account aliases such as `cw`... so each launch auto-splits
-    # a panel) is intentionally NOT registered. It spawned a pwsh via `wt
-    # split-pane` on every AI launch - across an orchestrating fleet that
-    # ballooned into dozens of shells and froze the PC - and it violates the
-    # silent-launch rule. The agent list and usage are visible read-only in the
-    # status line and via the `agents`/`usage` commands; `aitab <name>` opens a
-    # deliberate live panel when you actually want one.
+    # A per-launch hook that splits a panel is intentionally not registered: it would open a pane on every AI launch. Use `aitab <name>` for a live panel.
 }
 
 Export-ModuleMember -Function * -Alias *

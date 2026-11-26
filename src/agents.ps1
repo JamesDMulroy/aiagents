@@ -172,6 +172,16 @@ function _ai-rules-cached {
 $script:AiSnapshotFile = Join-Path $script:AiStateDir 'agents.json'
 $script:AiSnapshotWroteAt = [datetime]::MinValue
 
+function _ai-mask-secrets {
+    param([string]$Text)
+    if ($null -eq $Text) { return $null }
+    $masked = $Text -replace '(?i)((?:api[_-]?key|token|secret|password|passwd|bearer)\s*[=:\s]\s*)[^\s&]+', '$1***'
+    $masked = $masked -replace '(?i)([?&](?:key|token|sig|secret|password|access_token)=)[^&#\s]*', '$1***'
+    $masked = $masked -replace '(?i)(x-api-key\s*:\s*)[^\s,;]+', '$1***'
+    $masked = $masked -replace '(?i)(sk-ant-|github_pat_|sk-|ghp_|gho_|xoxb-|xoxp-|AKIA|AIza)[A-Za-z0-9_-]{8,}', '$1***'
+    return $masked
+}
+
 function _ai-snapshot-write {
     param([object[]]$Rows)
     if (((Get-Date) - $script:AiSnapshotWroteAt).TotalSeconds -lt 10) { return }
@@ -186,7 +196,7 @@ function _ai-snapshot-write {
                     'CommandLine' {
                         $v = if ($v -and $v.Length -gt 200) { $v.Substring(0, 200) } else { $v }
                         # agents.json is readable by every consumer: mask secret-looking values.
-                        if ($v) { $v = $v -replace '(?i)((?:api[_-]?key|token|secret|password|passwd|bearer)\s*[=:\s]\s*)\S+', '$1***' }
+                        if ($v) { $v = _ai-mask-secrets $v }
                     }
                     'Age'         { $v = [long]$r.Age.Ticks }
                     'Started'     { $v = if ($r.Started) { $r.Started.ToString('o') } else { $null } }
@@ -783,15 +793,31 @@ function _ai-model-defaults {
 # (claude-opus-5-5), a short alias (sonnet), or a status-line display name
 # (Opus 5 (1M context)). Anthropic families become "Family X.Y"; a value that is
 # already friendly, or from another vendor (gpt-6-luna, gemini-...), is kept.
+function _ai-model-families {
+    $defaults = @('Opus', 'Sonnet', 'Haiku')
+    $path = Join-Path $env:LOCALAPPDATA 'AIAgents\config.json'
+    $config = _ai-json-read -Path $path
+    if (-not $config.ContainsKey('modelFamilies')) { return $defaults }
+    $families = $config['modelFamilies']
+    if ($families -isnot [array] -or $families.Count -eq 0) { return $defaults }
+    foreach ($family in $families) {
+        if ($family -isnot [string] -or [string]::IsNullOrEmpty($family)) { return $defaults }
+    }
+    return [string[]]$families
+}
+
 function _ai-model-pretty {
     param([string]$Model)
     if (-not $Model) { return $null }
     $m = "$Model".Trim().TrimEnd('?').Trim()
     if (-not $m) { return $null }
     # already a friendly display label (has a space, or a capitalised family)? keep.
-    if ($m -match '\s' -or $m -cmatch '^(Opus|Sonnet|Haiku|Fable|Astra|Sol)\b') { return $m }
+    $families = @(_ai-model-families)
+    $familyPattern = (($families | ForEach-Object { [regex]::Escape($_) }) -join '|')
+    if ($m -match '\s' -or $m -cmatch "^($familyPattern)\b") { return $m }
     $low = ($m.ToLower() -replace '^(anthropic[./]|claude-)', '') -replace '-\d{8}$', ''
-    $mm = [regex]::Match($low, '^(opus|sonnet|haiku|fable|astra|sol)(?:-?v?(\d+(?:[-.]\d+)*))?$')
+    $familyPattern = (($families | ForEach-Object { [regex]::Escape($_.ToLowerInvariant()) }) -join '|')
+    $mm = [regex]::Match($low, "^($familyPattern)(?:-?v?(\d+(?:[-.]\d+)*))?$")
     if ($mm.Success) {
         $fam = (Get-Culture).TextInfo.ToTitleCase($mm.Groups[1].Value)
         $ver = $mm.Groups[2].Value -replace '-', '.'
@@ -1249,6 +1275,16 @@ function Show-AiAgent {
       Include helpers and the shells/tools agents spawned.
     .PARAMETER Detached
       Only agents no terminal owns.
+    .PARAMETER IncludeSystem
+      Include processes matching the system-process filter; off by default.
+    .PARAMETER Orphans
+      Show agents whose parent process has exited; off by default.
+    .PARAMETER Quiet
+      Suppress the message shown when no agents are found; off by default.
+    .PARAMETER HighlightPid
+      Process IDs to mark as NEW in the display; defaults to an empty list.
+    .PARAMETER InputObject
+      Agent objects to display instead of retrieving a fresh agent list; defaults to none.
     #>
     [CmdletBinding()]
     param(
@@ -1382,7 +1418,20 @@ function Show-AiAgent {
 }
 
 function Watch-AiAgent {
-    <#.SYNOPSIS Live grouped view. Agents that appear while watching are flagged NEW.#>
+    <#
+    .SYNOPSIS
+      Live grouped view. Agents that appear while watching are flagged NEW.
+    .PARAMETER Interval
+      Seconds between refreshes; defaults to 3 seconds.
+    .PARAMETER Brand
+      Limit the view to agents matching these brand names; defaults to all brands.
+    .PARAMETER All
+      Include helpers and the shells/tools agents spawned; off by default.
+    .PARAMETER Here
+      Show only this tab's group; off by default.
+    .PARAMETER Detached
+      Show only agents no terminal owns; off by default.
+    #>
     [CmdletBinding()]
     param([int]$Interval = 3, [string[]]$Brand, [switch]$All, [switch]$Here, [switch]$Detached)
     $known = @{}
@@ -1488,6 +1537,10 @@ function Get-AiTabProcess {
       shown plainly where not.
     .PARAMETER TabPid
       The shell that owns the tab. Defaults to this shell's tab.
+    .PARAMETER IncludeNoise
+      Include conhost.exe and openconsole.exe processes in the subtree; off by default.
+    .PARAMETER ProcessIndex
+      Reuse a process index with Map and Kids tables; defaults to building an index from the process snapshot.
     #>
     [CmdletBinding()]
     param([int]$TabPid = 0, [switch]$IncludeNoise, [hashtable]$ProcessIndex)

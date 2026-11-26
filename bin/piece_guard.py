@@ -8,6 +8,7 @@ unscoped native subagent briefs (no "Files:" / "Done when:" line, or over 6000 c
 
 Reads the hook JSON on stdin. Blocks with exit 2 + reason on stderr (and a JSON decision on
 stdout); allows with exit 0. Never fails closed on its own errors.
+A guard rail for cooperative agents, not a security boundary (see SECURITY.md).
 """
 import json
 import os
@@ -94,7 +95,10 @@ def main():
     ti = data.get("tool_input") or data.get("input") or {}
     log(f"CALL {data.get('hook_event_name', '?')} tool={tool}")
     if os.environ.get("PIECE_GUARD_DEBUG") == "1":
-        log("IN " + json.dumps(data)[:380])
+        keys = sorted(ti.keys()) if isinstance(ti, dict) else []
+        text_value = next((ti[k] for k in ("command", "cmd", "prompt", "message", "task")
+                           if isinstance(ti, dict) and ti.get(k) is not None), ti if isinstance(ti, str) else "")
+        log(f"IN tool={tool} tool_input_keys={keys} text_length={len(as_text(text_value))}")
     low = tool.lower()
     if any(k in low for k in ("agent", "spawn", "subagent", "delegate")) and "shell" not in low:
         brief = ti.get("prompt") or ti.get("message") or ti.get("task") or as_text(ti) if isinstance(ti, dict) else as_text(ti)
