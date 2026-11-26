@@ -39,9 +39,13 @@ Importing the module writes only its own state under `%LOCALAPPDATA%\AIAgents` (
 .\install.ps1 -NoProfileBlock -SkipStatusLine     # Windows Terminal profiles only
 ```
 
-`install.ps1` backs up every file before editing it, only touches profiles and settings it created, leaves an existing Claude status line alone unless you pass `-ReplaceStatusLine`,. `.\install.ps1 -Uninstall` removes only what it recorded.
+`install.ps1` backs up every file before editing it, only touches profiles and settings it created, leaves an existing Claude status line alone unless you pass `-ReplaceStatusLine`. `.\install.ps1 -Uninstall` removes only what it recorded.
 
-## Experimental`r`n`r`nThe terminal host and relay are experimental, off by default, and not installed by `install.ps1`.`r`n`r`n## Quick start (fresh machine, PowerShell 7)
+## Experimental
+
+The terminal host and relay are experimental, off by default, and not installed by `install.ps1`.
+
+## Quick start (fresh machine, PowerShell 7)
 
 ```powershell
 Import-Module $HOME\src\aiagents\AIAgents.psd1 -DisableNameChecking
