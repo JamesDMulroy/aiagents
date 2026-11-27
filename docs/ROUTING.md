@@ -39,6 +39,8 @@ pwsh -NoProfile -File .\bin\piece.ps1 -To <opencode|account alias> [-Model <m>] 
 - On a failure, continue the same piece with `-Session <id>` and a pointed message instead of fixing the worker's code by hand.
 - `%LOCALAPPDATA%\AIAgents\pieces.jsonl` records every piece (worker, model, tokens, seconds, result) so you can see which models earn their cost.
 
+- With more than a few pieces, do not hand them over one by one: put them all in `bin/queue.ps1` and start one `work` loop per worker slot. A slot then starts its next piece the moment one ends, and you review `done` pieces (`accept` or `reject -Note`) as they arrive.
+
 ## 5. Brief a worker well
 
 A good brief, for a gated worker or a native subagent, has:

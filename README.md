@@ -8,6 +8,7 @@ AIAgents is a PowerShell 7 module plus a few small helpers. It lets you:
 - **Track quota.** One table of what each account and premium pool has left (Codex through its local app-server, Claude through its status-line payload, OpenCode Go through its usage API). A provider with no quota source is shown as "not reported", never guessed.
 - **Route work to the cheapest capable model.** Accounts are plain data. You describe each CLI login once, and the routing guide in [docs/ROUTING.md](docs/ROUTING.md) shows how to choose a model by job type and fall back when a pool is used up.
 - **Gate oversized work.** `bin/piece.ps1` hands one small, fully specified piece (at most 3 files, a short brief, a test command) to a worker AI. It enforces step, token and time caps, checks quota first, runs your check, flags edits outside the allowed files, and logs every piece.
+- **Keep every worker slot busy.** `bin/queue.ps1` is a work queue: line up any number of pieces, start one loop per worker slot, and each slot takes the next piece the moment its current one ends. Passed pieces wait for your review; a rejected piece goes back in the queue with your note.
 - **Clean up after agents.** Interactive shells own their children through a Windows Job Object, scheduled work runs in invisible, kernel-owned worker trees, and `aiagents reap` clears the toolkit's own strays. Nothing is ever killed by name.
 - **Schedule follow-ups silently.** `aiagents timer` and `aiagents cron` run prompts or commands later, with no console window and no focus change.
 
@@ -130,6 +131,34 @@ To stop agents from bypassing the gate, two optional guards are included:
 - `shims/`: put this folder first on PATH and a headless CLI run started by an AI (but not by you in a terminal) is refused unless it came through the gate.
 
 Both are guard rails for cooperative agents, not a security boundary.
+
+## The work queue
+
+A slot should never wait for the orchestrator to hand it the next piece. Line the pieces up first, then start one loop per slot:
+
+```powershell
+$q = 'C:\src\myrepo\.tmp\queue'
+pwsh -NoProfile -File .\bin\queue.ps1 add -Queue $q -Id slug-1 -To opencode -Model coder `
+     -Dir C:\src\myrepo -Files src\slug.py -Check "python -m pytest tests\test_slug.py -q" `
+     -BriefFile C:\src\myrepo\.tmp\slug-brief.md -Lock myrepo -Escalate opencode:coder-large
+pwsh -NoProfile -File .\bin\queue.ps1 import -Queue $q -From pieces.jsonl   # one JSON object per line, same field names
+
+pwsh -NoProfile -File .\bin\queue.ps1 work -Queue $q -Slot a -Wait          # one of these per slot
+pwsh -NoProfile -File .\bin\queue.ps1 status -Queue $q
+pwsh -NoProfile -File .\bin\queue.ps1 events -Queue $q -Follow              # one JSON line per start, pass, fail
+pwsh -NoProfile -File .\bin\queue.ps1 review -Queue $q
+pwsh -NoProfile -File .\bin\queue.ps1 accept -Queue $q -Id slug-1
+pwsh -NoProfile -File .\bin\queue.ps1 reject -Queue $q -Id slug-1 -Note "passes, but empty input is wrong"
+```
+
+- A slot takes the next piece only when its current one has ended. The number of slots is whatever you start, on any machine that can reach the queue folder.
+- A piece goes through the gate (`-To`, `-Dir`, `-Files`, `-Check`, `-BriefFile`), or is a plain command (`-Run`, exit 0 = pass).
+- `-After a,b` waits for other pieces. `-Lock name` keeps two pieces off the same working tree. `-Tag name` limits a piece to slots started with `-Tags name`. `-Priority` (lower first) orders the rest.
+- A failed check is retried, on the next `-Escalate` step if there is one, up to `-MaxAttempts`; then the piece is `failed`. A stop at a cap fails at once: split the piece. A piece the gate refuses for quota moves to the next step or is `held` until you `release` it.
+- `-OnPass` runs a command after a pass, for example a commit. If it fails, the attempt fails.
+- A pass is not the end: the piece waits in `done` until you `accept` it. `reject -Note` puts it back in the queue and adds your note to the brief of the next attempt.
+- The queue folder holds commands that the slots run. Keep it writable only by you, as you would a scripts folder.
+- `status` says `QUEUE EMPTY`, `NOTHING READY` or `IDLE SLOT` when a slot has nothing it can take, and why each waiting piece waits. `stop -Slot a` ends a loop after its current piece; nothing is killed.
 
 ## Scheduled work
 
