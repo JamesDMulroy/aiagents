@@ -1,7 +1,7 @@
 # Process discovery is shared across footer consumers. The refresh interval is
 # the UI's existing two-second cadence, not a process-count or retention cap.
 function Get-AiProcessSnapshot {
-    param([double]$MaxAgeSec=2, [switch]$NoCache)
+    param([double]$MaxAgeSec=2)
     # A file created from an elevated pane can acquire permissions that stop a
     # normal pane replacing it. Keep one cache per integrity level.
     $scope='user'
@@ -9,12 +9,6 @@ function Get-AiProcessSnapshot {
         $identity=[Security.Principal.WindowsIdentity]::GetCurrent()
         if(([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){$scope='admin'}
     } catch { }
-    # The cache lives in a user-writable folder, so forged rows could steer an
-    # elevated process (or a kill decision). Elevated callers and -NoCache
-    # callers always enumerate fresh and never read or write the file.
-    if($NoCache -or $scope -eq 'admin'){
-        return @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,Name,CreationDate,CommandLine,ExecutablePath,WorkingSetSize -ErrorAction Stop)
-    }
     $path=Join-Path $env:LOCALAPPDATA "AIAgents\processes-$scope.clixml"
     $mutex=$null
     $owned=$false

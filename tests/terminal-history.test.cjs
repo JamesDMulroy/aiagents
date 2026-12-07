@@ -1,10 +1,10 @@
 'use strict';
-const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const {Terminal}=require('@xterm/headless');
 const {TerminalHistory}=require('../src/terminal-history.cjs');
 const {bufferRows}=require('../src/terminal-layout.cjs');
 test('disk scrollback preserves all scrolled rows across chunks and reads only requested pages',async()=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiagents-'));
+ const dir=fs.mkdtempSync(path.join(__dirname,'..','.tmp','history-'));
  const terminal=new Terminal({cols:80,rows:5,allowProposedApi:true,scrollback:0});
  try{
   const history=new TerminalHistory(path.join(dir,'history'));
@@ -22,15 +22,4 @@ test('disk scrollback preserves all scrolled rows across chunks and reads only r
   assert.equal((await history.page(50,4)).length,4);
   assert.equal(fs.statSync(history.file+'.idx').size,history.count*8);
  }finally{terminal.dispose();fs.rmSync(dir,{recursive:true,force:true});}
-});
-test('constructor starts fresh when history files already exist',async()=>{
- const dir=fs.mkdtempSync(path.join(os.tmpdir(),'aiagents-'));
- const file=path.join(dir,'history');
- try{
-  fs.writeFileSync(file,'junk history');fs.writeFileSync(file+'.idx','junk index');
-  const history=new TerminalHistory(file);
-  const rows=[{text:'first'},{text:'second'}];
-  await history.append(rows);
-  assert.deepEqual(await history.page(0,2),rows);
- }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

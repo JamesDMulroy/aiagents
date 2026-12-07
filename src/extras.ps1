@@ -20,8 +20,7 @@
 $script:AiTranscriptDir  = Join-Path $env:LOCALAPPDATA 'AIAgents\transcripts'
 $script:AiTranscriptFile = Join-Path $env:LOCALAPPDATA 'AIAgents\transcripts.json'
 $script:AiNotesFile      = Join-Path $env:LOCALAPPDATA 'AIAgents\notes.json'
-# Per-user, session-local: another user cannot squat on or hold this mutex.
-$script:AiNotesMutexName = "Local\AIAgentsNotes-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+$script:AiNotesMutexName = 'Global\AIAgentsNotes'
 $script:AiTranscriptActive = $null       # path of the transcript THIS shell started
 
 # Seconds from "2s", "30s", "5m", "2h", "1d", a bare number, or a TimeSpan.
@@ -314,8 +313,7 @@ function Clear-AiState {
       Remove stale toolkit state under %LOCALAPPDATA%\AIAgents: ident-*.json and
       panels\*.json whose pid is dead, *.tmp older than an hour, job logs older
       than 14 days, panes\tab-<pid>-panel.ps1 whose tab is dead, finished jobs
-      older than 7 days, workers\* directories untouched for 14 days, and
-      transcript entries of dead shells. Never touches a
+      older than 7 days, and transcript entries of dead shells. Never touches a
       live entry. Prints a one-line summary; -WhatIf shows what it would do.
     #>
     [CmdletBinding(SupportsShouldProcess)]
@@ -324,7 +322,7 @@ function Clear-AiState {
     $now = Get-Date
     $alive = @{}
     foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) { $alive[[int]$p.Id] = $true }
-    $counts = [ordered]@{ ident = 0; panels = 0; tmp = 0; logs = 0; panes = 0; jobs = 0; workers = 0; transcripts = 0 }
+    $counts = [ordered]@{ ident = 0; panels = 0; tmp = 0; logs = 0; panes = 0; jobs = 0; transcripts = 0 }
     $whatIf = $WhatIfPreference
     $rm = {
         param($File, $Bucket)
@@ -369,24 +367,6 @@ function Clear-AiState {
             if (-not $when) { $when = $f.LastWriteTime }
             if ($when -lt $now.AddDays(-7)) { & $rm $f.FullName 'jobs' }
         }
-        # workers\<dir> untouched for 14 days. Only real directories under that
-        # folder: the folder itself, the worker dir and anything inside it must
-        # not be a reparse point (junction/symlink), so nothing outside is reached.
-        $workDir = Join-Path $state 'workers'
-        $wdItem = Get-Item -LiteralPath $workDir -Force -ErrorAction SilentlyContinue
-        if ($wdItem -and $wdItem.PSIsContainer -and -not ($wdItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
-            foreach ($d in @(Get-ChildItem -LiteralPath $workDir -Directory -Force -ErrorAction SilentlyContinue)) {
-                if ($d.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-                $inner = @(Get-ChildItem -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue)
-                if (@($inner | Where-Object { $_.Attributes -band [IO.FileAttributes]::ReparsePoint }).Count) { continue }
-                $newest = $d.LastWriteTime
-                foreach ($i in $inner) { if ($i.LastWriteTime -gt $newest) { $newest = $i.LastWriteTime } }
-                if ($newest -lt $now.AddDays(-14)) {
-                    if ($PSCmdlet.ShouldProcess($d.FullName, 'remove worker dir')) { Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction SilentlyContinue }
-                    $counts['workers']++
-                }
-            }
-        }
         # transcripts.json entries whose shell is gone
         try {
             $reg = _ai-json-read $script:AiTranscriptFile
@@ -423,19 +403,16 @@ function Add-AiNote {
     [CmdletBinding()]
     param([Parameter(Mandatory, Position = 0)][string]$Text, [datetime]$At = (Get-Date))
     $m = $null
-    $owned = $false
     try {
         $m = New-Object System.Threading.Mutex($false, $script:AiNotesMutexName)
-        try { $owned = $m.WaitOne(3000) }
-        catch [System.Threading.AbandonedMutexException] { $owned = $true }   # previous owner died; we hold it now
-        if (-not $owned) { Write-Warning 'Add-AiNote: notes are busy; note not queued.'; return }
+        [void]$m.WaitOne(3000)
         $dir = Split-Path -Parent $script:AiNotesFile
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir -ErrorAction SilentlyContinue | Out-Null }
         $l = @()
         if (Test-Path -LiteralPath $script:AiNotesFile) { try { $l = @(Get-Content -LiteralPath $script:AiNotesFile -Raw | ConvertFrom-Json) } catch { } }
         $l += [pscustomobject]@{ at = $At.ToString('o'); text = $Text }
         ConvertTo-Json -InputObject @($l) -AsArray -Depth 3 | Set-Content -LiteralPath $script:AiNotesFile -Encoding utf8
-    } finally { if ($m) { if ($owned) { try { $m.ReleaseMutex() } catch { } }; $m.Dispose() } }
+    } finally { if ($m) { try { $m.ReleaseMutex() } catch { }; $m.Dispose() } }
 }
 
 # The self-contained one-liner a reminder job runs: no module import, the text
@@ -444,9 +421,7 @@ function _ai-note-append-command {
     param([string]$Text)
     $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Text))
     return ('& { $f = Join-Path $env:LOCALAPPDATA ''AIAgents\notes.json''; $t = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(''' + $b64 + ''')); ' +
-            '$m = New-Object System.Threading.Mutex($false, "Local\AIAgentsNotes-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"); ' +
-            '$o = $false; try { $o = $m.WaitOne(3000) } catch [Threading.AbandonedMutexException] { $o = $true }; ' +
-            'if (-not $o) { $m.Dispose(); return ''note not queued (notes busy)'' }; ' +
+            '$m = New-Object System.Threading.Mutex($false, ''Global\AIAgentsNotes''); [void]$m.WaitOne(3000); ' +
             'try { $l = @(); if (Test-Path -LiteralPath $f) { try { $l = @(Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } }; ' +
             '$l += [pscustomobject]@{ at = (Get-Date).ToString(''o''); text = $t }; ' +
             'ConvertTo-Json -InputObject @($l) -AsArray -Depth 3 | Set-Content -LiteralPath $f -Encoding utf8 } ' +
@@ -514,18 +489,14 @@ function Get-AiNote {
     param([switch]$Keep, [switch]$Json, [switch]$PassThru, [switch]$Quiet, [switch]$IfAny)
     $notes = @()
     $m = $null
-    $owned = $false
     try {
         $m = New-Object System.Threading.Mutex($false, $script:AiNotesMutexName)
-        try { $owned = $m.WaitOne(3000) }
-        catch [System.Threading.AbandonedMutexException] { $owned = $true }   # previous owner died; we hold it now
-        # Busy: read without clearing rather than race a writer and lose its note.
-        if (-not $owned) { $Keep = $true }
+        [void]$m.WaitOne(3000)
         if (Test-Path -LiteralPath $script:AiNotesFile) {
             try { $notes = @(Get-Content -LiteralPath $script:AiNotesFile -Raw | ConvertFrom-Json) } catch { }
             if (-not $Keep) { Remove-Item -LiteralPath $script:AiNotesFile -Force -ErrorAction SilentlyContinue }
         }
-    } finally { if ($m) { if ($owned) { try { $m.ReleaseMutex() } catch { } }; $m.Dispose() } }
+    } finally { if ($m) { try { $m.ReleaseMutex() } catch { }; $m.Dispose() } }
     $notes = @($notes | Where-Object { $null -ne $_ })
     if ($Json) { if ($notes.Count) { return (ConvertTo-Json -InputObject $notes -AsArray -Depth 3) } else { return '[]' } }
     if (-not $Quiet) {

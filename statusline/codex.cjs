@@ -9,8 +9,7 @@ process.stdin.on('end',()=>{
   const dir=path.join(process.env.LOCALAPPDATA,'AIAgents','sessions');fs.mkdirSync(dir,{recursive:true});
   const id=String(p.agent_id || session),safe=id.replace(/[^a-zA-Z0-9_-]/g,'_');
   const data={Provider:'codex',Id:id,ParentId:p.parent_thread_id || (p.agent_id && id!==session?session:null),Name:p.agent_type || '',Model:p.model || '',Cwd:p.cwd || '',Transcript:p.agent_transcript_path || p.transcript_path || null,Event:event,State:({UserPromptSubmit:'working',Stop:'idle',SubagentStart:'working',SubagentStop:'completed',SessionEnd:'closed',SessionStart:'ready'})[event] || event,TabPid:Number(process.env.AIAGENTS_OWNER_PID || 0),Instance:process.env.AIAGENTS_INSTANCE || '',At:new Date().toISOString()};
-  const ev=String(event).replace(/[^a-zA-Z0-9_-]/g,'_');
-  const file=path.join(dir,`codex-${safe}-${ev}.json`),temp=file+`.${process.pid}.tmp`;
+  const file=path.join(dir,`codex-${safe}-${event}.json`),temp=file+`.${process.pid}.tmp`;
   fs.writeFileSync(temp,JSON.stringify(data));fs.renameSync(temp,file);
  }catch(e){process.stderr.write(`AI PowerShell status adapter: ${e.message}\n`);process.exitCode=1;}
 });

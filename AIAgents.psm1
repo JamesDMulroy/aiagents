@@ -8,7 +8,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 # others build on; schedule.ps1 defines the tick that scheduler.ps1 runs; cli.ps1
 # dispatches to everything; extras.ps1 holds the general-purpose verbs (watch,
 # top, tabs, clean, remind, transcript) that reuse the engine.
-foreach ($f in 'hidden.ps1', 'process-snapshot.ps1', 'agents.ps1', 'accounts.ps1', 'usage.ps1', 'session-state.ps1', 'tab.ps1', 'schedule.ps1', 'relay.ps1', 'scheduler.ps1', 'cli.ps1', 'extras.ps1') {
+foreach ($f in 'settings.ps1', 'hidden.ps1', 'process-snapshot.ps1', 'agents.ps1', 'accounts.ps1', 'usage.ps1', 'usage-opencode.ps1', 'session-state.ps1', 'tab.ps1', 'schedule.ps1', 'relay.ps1', 'scheduler.ps1', 'cli.ps1', 'extras.ps1') {
     $p = Join-Path $here "src\$f"
     if (Test-Path -LiteralPath $p) { . $p }
     elseif ($f -ne 'extras.ps1') { Write-Warning "AIAgents: missing $p" }

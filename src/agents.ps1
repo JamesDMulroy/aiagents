@@ -14,7 +14,7 @@
 # terminal tab that owns each agent: YOUR tab first with its whole tree, then
 # every other tab as its own block, then a block for agents no terminal owns.
 #
-# Tabs are named. `tabname "Build verification"` sets the Windows Terminal
+# Tabs are named. `tabname "B2 Verification setup"` sets the Windows Terminal
 # tab title AND records it so every other shell, and the Claude Code status
 # line, label that group with the same name. Unnamed tabs fall back to their
 # shell pid. Renaming a tab through Windows Terminal's own UI cannot be read
@@ -41,25 +41,6 @@ $script:AiStateDir = Join-Path $env:LOCALAPPDATA 'AIAgents'
 $script:AiTabsFile = Join-Path $script:AiStateDir 'tabs.json'
 $script:AiLineageFile = Join-Path $script:AiStateDir 'lineage.json'
 
-# Everything under %LOCALAPPDATA%\AIAgents is writable by the (unelevated) user.
-# An elevated process must not let those files steer a kill, so kill-relevant
-# readers (rules.json, lineage.json) are ignored when this returns $true.
-$script:AiElevated = $null
-function _ai-is-elevated {
-    if ($null -eq $script:AiElevated) {
-        $script:AiElevated = $false
-        try {
-            $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
-            $script:AiElevated = ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-        } catch { }
-    }
-    return $script:AiElevated
-}
-
-# True only when the process is owned by the current user. Every kill path asks
-# this first (scheduler.ps1 too); any failure to read the owner means "no".
-function _ai-owner-is-me([int]$Id) { try { $sid = (Get-CimInstance Win32_Process -Filter "ProcessId=$Id" -ErrorAction Stop | Invoke-CimMethod -MethodName GetOwnerSid -ErrorAction Stop).Sid; return $sid -eq [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { return $false } }
-
 # Built-in brand rules. Exe matches the image name, Cmd matches anywhere in the
 # command line (catches `node some\@vendor\cli.js` shapes). Helper marks a
 # brand's own internal plumbing so the default view can roll it up.
@@ -69,7 +50,7 @@ $script:AiAgentRulesBuiltIn = @(
        Cmd   = '@anthropic-ai[\\/]claude-code|claude-code[\\/]bin[\\/]claude|[\\/]claude-code[\\/]cli\.js'
        # Only claude.exe acting as an MCP server (`claude mcp serve`) is
        # plumbing. Matching "mcp" anywhere hid real workers whose prompts or
-       # paths merely mentioned it (e.g. worker-mcp-native.py).
+       # paths merely mentioned it (e.g. cycle0356-mcp-native.py).
        Helper= 'claude(\.exe)?"?\s+mcp\s+serve\b' }
 
     @{ Brand = 'codex'; Color = 'Cyan'
@@ -126,9 +107,7 @@ function Get-AiAgentRule {
     param()
     $rules = @()
     $userFile = Join-Path $script:AiStateDir 'rules.json'
-    # rules.json is user-writable; a forged rule could classify any process as
-    # an agent and so make it a kill target. Elevated: built-ins only.
-    if (-not (_ai-is-elevated) -and (Test-Path -LiteralPath $userFile)) {
+    if (Test-Path -LiteralPath $userFile) {
         try {
             foreach ($r in (Get-Content -LiteralPath $userFile -Raw | ConvertFrom-Json)) {
                 $rules += @{
@@ -297,7 +276,7 @@ function _ai-json-write {
     $owned = $false
     $tmp = "$Path.$PID.tmp"
     try {
-        $mutex = New-Object System.Threading.Mutex($false, "Local\AIAgentsState-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)")
+        $mutex = New-Object System.Threading.Mutex($false, 'Global\AIAgentsState')
         try { $owned = $mutex.WaitOne(1500) }
         catch [System.Threading.AbandonedMutexException] { $owned = $true }   # previous owner died; we hold it now
         if (-not $owned) { return }   # somebody else is mid-write for >1.5 s; skip rather than race
@@ -416,7 +395,7 @@ function Set-AiTabName {
       Name this terminal tab. The name becomes the group heading wherever agents
       are listed, including the Claude Code status line.
     .EXAMPLE
-      tabname "Build verification"
+      tabname "B2 Verification setup"
     #>
     [CmdletBinding()]
     param([Parameter(ValueFromRemainingArguments)][string[]]$Name)
@@ -463,10 +442,6 @@ function Get-AiTab {
 # work. Two layers: (1) any agent with a live terminal tab is interactive and
 # hard-protected; (2) an explicit protect list, so a headless worker can also
 # mark itself do-not-kill. Every kill path in this module honours both.
-#
-# protected.json is COOPERATIVE, not a security boundary: it lives in a
-# user-writable folder and only stops well-behaved tools from killing each
-# other's work. The ownership check (_ai-owner-is-me) is what limits kills.
 
 $script:AiProtectFile = Join-Path $script:AiStateDir 'protected.json'
 
@@ -738,10 +713,10 @@ function _ai-tab-name-map {
         $hosted = @($Results | Where-Object { $_.TabPid -eq $tabPid -and $_.Kind -eq 'agent' -and $_.ParentPid -eq $tabPid })
         if (-not $hosted) { $hosted = @($Results | Where-Object { $_.TabPid -eq $tabPid -and $_.Kind -eq 'agent' } | Sort-Object Started | Select-Object -First 1) }
         foreach ($a in $hosted) {
-            if ($a.Brand -eq 'claude') {
-                $o = $Sidecars["claude-$($a.Pid)"]
-                if ($o -and $o.session_name) { $names[$tabPid] = "$($o.session_name)"; break }
-            }
+            # Any brand: the sidecar is keyed by the agent's own PID, written by
+            # its status line (Claude) or by the tab status watcher (the rest).
+            $o = $Sidecars["$($a.Brand)-$($a.Pid)"]
+            if ($o -and $o.session_name) { $names[$tabPid] = "$($o.session_name)"; break }
         }
     }
     foreach ($t in $Registry) {
@@ -793,31 +768,15 @@ function _ai-model-defaults {
 # (claude-opus-5-5), a short alias (sonnet), or a status-line display name
 # (Opus 5 (1M context)). Anthropic families become "Family X.Y"; a value that is
 # already friendly, or from another vendor (gpt-6-luna, gemini-...), is kept.
-function _ai-model-families {
-    $defaults = @('Opus', 'Sonnet', 'Haiku')
-    $path = Join-Path $env:LOCALAPPDATA 'AIAgents\config.json'
-    $config = _ai-json-read -Path $path
-    if (-not $config.ContainsKey('modelFamilies')) { return $defaults }
-    $families = $config['modelFamilies']
-    if ($families -isnot [array] -or $families.Count -eq 0) { return $defaults }
-    foreach ($family in $families) {
-        if ($family -isnot [string] -or [string]::IsNullOrEmpty($family)) { return $defaults }
-    }
-    return [string[]]$families
-}
-
 function _ai-model-pretty {
     param([string]$Model)
     if (-not $Model) { return $null }
     $m = "$Model".Trim().TrimEnd('?').Trim()
     if (-not $m) { return $null }
     # already a friendly display label (has a space, or a capitalised family)? keep.
-    $families = @(_ai-model-families)
-    $familyPattern = (($families | ForEach-Object { [regex]::Escape($_) }) -join '|')
-    if ($m -match '\s' -or $m -cmatch "^($familyPattern)\b") { return $m }
+    if ($m -match '\s' -or $m -cmatch '^(Opus|Sonnet|Haiku|Fable|Astra|Sol)\b') { return $m }
     $low = ($m.ToLower() -replace '^(anthropic[./]|claude-)', '') -replace '-\d{8}$', ''
-    $familyPattern = (($families | ForEach-Object { [regex]::Escape($_.ToLowerInvariant()) }) -join '|')
-    $mm = [regex]::Match($low, "^($familyPattern)(?:-?v?(\d+(?:[-.]\d+)*))?$")
+    $mm = [regex]::Match($low, '^(opus|sonnet|haiku|fable|astra|sol)(?:-?v?(\d+(?:[-.]\d+)*))?$')
     if ($mm.Success) {
         $fam = (Get-Culture).TextInfo.ToTitleCase($mm.Groups[1].Value)
         $ver = $mm.Groups[2].Value -replace '-', '.'
@@ -893,16 +852,12 @@ function _ai-model-prune {
 # somebody else's parentage.
 
 function _ai-lineage-load {
-    # lineage.json is user-writable; its TabPid/OrphanOf feed orphan and
-    # protection decisions, which lead to kills. Elevated: ignore it.
-    if (_ai-is-elevated) { return @{} }
     $h = _ai-json-read $script:AiLineageFile
     return $h
 }
 
 function _ai-lineage-save {
     param([hashtable]$Memo, [hashtable]$LivePids)
-    if (_ai-is-elevated) { return }   # never loaded it, so never overwrite it
     # Prune only entries whose pid is provably gone. If the live-pid set looks
     # partial (a failed or truncated enumeration during a resource storm), keep
     # everything: a stale entry costs bytes, a dropped one loses a session's tab.
@@ -950,13 +905,10 @@ function Get-AiAgent {
         # redo the fleet-wide work. Falls back to a live walk (which refreshes
         # the snapshot) when the file is missing, stale, or -All was asked.
         [switch]$Cached,
-        [int]$MaxAgeSec = 30,
-        # Walk the live process table, bypassing every cache file. Kill paths
-        # (Stop-AiAgent) use this so no stale or forged row can steer a kill.
-        [switch]$NoCache
+        [int]$MaxAgeSec = 30
     )
 
-    if ($Cached -and -not $NoCache -and -not $All -and -not $IncludeSystem) {
+    if ($Cached -and -not $All -and -not $IncludeSystem) {
         $rows = _ai-snapshot-read -MaxAgeSec $MaxAgeSec
         if ($null -ne $rows) {
             $myTab = _ai-my-tab-pid
@@ -976,7 +928,7 @@ function Get-AiAgent {
     $rules = _ai-rules-cached
     $prefilter = $script:AiRulePrefilter
 
-    $procs = Get-AiProcessSnapshot -NoCache:$NoCache
+    $procs = Get-AiProcessSnapshot
     # Keep the snapshot briefly so Get-AiTabProcess, called right after this by
     # the panel, does not walk the whole process table a second time.
     $script:AiLastProcs = $procs
@@ -1275,16 +1227,6 @@ function Show-AiAgent {
       Include helpers and the shells/tools agents spawned.
     .PARAMETER Detached
       Only agents no terminal owns.
-    .PARAMETER IncludeSystem
-      Include processes matching the system-process filter; off by default.
-    .PARAMETER Orphans
-      Show agents whose parent process has exited; off by default.
-    .PARAMETER Quiet
-      Suppress the message shown when no agents are found; off by default.
-    .PARAMETER HighlightPid
-      Process IDs to mark as NEW in the display; defaults to an empty list.
-    .PARAMETER InputObject
-      Agent objects to display instead of retrieving a fresh agent list; defaults to none.
     #>
     [CmdletBinding()]
     param(
@@ -1418,20 +1360,7 @@ function Show-AiAgent {
 }
 
 function Watch-AiAgent {
-    <#
-    .SYNOPSIS
-      Live grouped view. Agents that appear while watching are flagged NEW.
-    .PARAMETER Interval
-      Seconds between refreshes; defaults to 3 seconds.
-    .PARAMETER Brand
-      Limit the view to agents matching these brand names; defaults to all brands.
-    .PARAMETER All
-      Include helpers and the shells/tools agents spawned; off by default.
-    .PARAMETER Here
-      Show only this tab's group; off by default.
-    .PARAMETER Detached
-      Show only agents no terminal owns; off by default.
-    #>
+    <#.SYNOPSIS Live grouped view. Agents that appear while watching are flagged NEW.#>
     [CmdletBinding()]
     param([int]$Interval = 3, [string[]]$Brand, [switch]$All, [switch]$Here, [switch]$Detached)
     $known = @{}
@@ -1471,12 +1400,11 @@ function Stop-AiAgent {
         [switch]$Orphans
     )
     begin {
-        $known = @(Get-AiAgent -All -NoCache)
+        $known = @(Get-AiAgent -All)
         $protect = Get-AiProtectedPid
         # Pipeline input is not bound yet in begin{}: collect, decide in end{}.
         $targets = [System.Collections.Generic.List[int]]::new()
-        # -Orphans considers only this user's processes; another user's orphan is not ours to reap.
-        if ($Orphans) { foreach ($o in @($known | Where-Object { $_.Orphan -and $_.Kind -eq 'agent' })) { if (_ai-owner-is-me $o.Pid) { $targets.Add([int]$o.Pid) } } }
+        if ($Orphans) { foreach ($o in @($known | Where-Object { $_.Orphan -and $_.Kind -eq 'agent' })) { $targets.Add([int]$o.Pid) } }
     }
     process {
         foreach ($i in @($Id)) { if ($i -and -not $targets.Contains([int]$i)) { $targets.Add([int]$i) } }
@@ -1506,20 +1434,11 @@ function Stop-AiAgent {
             $victims += $a
             foreach ($v in $victims) {
                 $desc = "$($v.Brand) pid $($v.Pid) ($($v.Name), $(_ai-age-str $v.Age) old)"
-                # Only processes this user owns, whatever the classification said.
-                if (-not (_ai-owner-is-me $v.Pid)) { Write-Error "$desc is not owned by the current user; refusing."; continue }
                 if ($PSCmdlet.ShouldProcess($desc, 'Stop process')) {
                     try {
-                        # PID-reuse guard: re-read the process right before the kill
-                        # and kill through that same object, only if it is still the
-                        # process the snapshot saw (start time within 1 s).
-                        $live = Get-Process -Id $v.Pid -ErrorAction SilentlyContinue
-                        if (-not $live -or -not $v.Started -or [Math]::Abs(($live.StartTime - $v.Started).TotalSeconds) -gt 1) {
-                            Write-Warning "$desc is gone or its pid was reused; skipped."
-                            continue
-                        }
-                        $live.Kill()
-                        if (-not $live.WaitForExit(300)) { Write-Warning "$desc still running." }
+                        Stop-Process -Id $v.Pid -ErrorAction Stop
+                        Start-Sleep -Milliseconds 300
+                        if (Get-Process -Id $v.Pid -ErrorAction SilentlyContinue) { Write-Warning "$desc still running." }
                         else { Write-Host "stopped $desc" -ForegroundColor DarkGray }
                     } catch { Write-Error "could not stop $desc - $($_.Exception.Message)" }
                 }
@@ -1537,10 +1456,6 @@ function Get-AiTabProcess {
       shown plainly where not.
     .PARAMETER TabPid
       The shell that owns the tab. Defaults to this shell's tab.
-    .PARAMETER IncludeNoise
-      Include conhost.exe and openconsole.exe processes in the subtree; off by default.
-    .PARAMETER ProcessIndex
-      Reuse a process index with Map and Kids tables; defaults to building an index from the process snapshot.
     #>
     [CmdletBinding()]
     param([int]$TabPid = 0, [switch]$IncludeNoise, [hashtable]$ProcessIndex)

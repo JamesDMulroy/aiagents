@@ -7,6 +7,9 @@
   Idempotent. Run again after pulling; it rewrites its own managed blocks and
   leaves everything else alone. Every write goes through ShouldProcess, so
   -WhatIf shows exactly what would change.
+  AIAGENTS_LEGACY_JUNCTION optionally sets the legacy module junction to remove;
+  an empty value disables junction handling. AIAGENTS_SHORTCUT_DIR sets the
+  shortcut working directory and defaults to the current user's profile folder.
 .PARAMETER ProfilePath
   Which profile to edit. Defaults to $PROFILE.CurrentUserAllHosts.
 .PARAMETER NoProfileBlock
@@ -24,16 +27,13 @@
   logon task, strip the profile block, remove the status line (only if it is
   ours), remove the Windows Terminal profile (only if this script created it),
   delete the state dir (unless -KeepState), clear the AIAGENTS_SILENT user env
-  var, remove the Start Menu shortcut (only if this script created it).
-.PARAMETER ReplaceStatusLine
-  Replace an existing Claude Code statusLine that is not this toolkit's (a backup
-  is kept). Without it, a foreign status line is left alone.
+  var, remove the legacy module junction when AIAGENTS_LEGACY_JUNCTION is set.
 .PARAMETER KeepState
   With -Uninstall: keep %LOCALAPPDATA%\AIAgents (jobs, subscriptions, caches).
 .PARAMETER SettingsPath
   Claude Code settings.json to edit (default ~/.claude/settings.json). For tests.
 .PARAMETER TerminalSettingsPath
-  Windows Terminal settings.json to edit. Defaults to the first Windows Terminal settings.json found (Store, Preview, unpackaged).
+  Windows Terminal settings.json to edit (default: the packaged one). For tests.
 .PARAMETER StateDir
   State dir (default %LOCALAPPDATA%\AIAgents). For tests.
 .EXAMPLE
@@ -48,7 +48,6 @@ param(
     [Parameter(ParameterSetName = 'Install')][switch]$Install,
     [Parameter(ParameterSetName = 'Install')][switch]$NoProfileBlock,
     [Parameter(ParameterSetName = 'Install')][switch]$WindowsTerminalProfile = $true,
-    [Parameter(ParameterSetName = 'Install')][switch]$ReplaceStatusLine,
     [Parameter(ParameterSetName = 'Uninstall', Mandatory)][switch]$Uninstall,
     [Parameter(ParameterSetName = 'Uninstall')][switch]$KeepState,
     [string]$ProfilePath,
@@ -64,21 +63,12 @@ if (-not (Test-Path -LiteralPath $manifest)) { throw "AIAgents.psd1 not found ne
 
 if (-not $ProfilePath) { $ProfilePath = $PROFILE.CurrentUserAllHosts }
 if (-not $SettingsPath) { $SettingsPath = Join-Path $env:USERPROFILE '.claude\settings.json' }
-if (-not $TerminalSettingsPath) {
-    $storeTerminalSettings = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json'
-    $terminalSettingsCandidates = @(
-        $storeTerminalSettings
-        (Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe\LocalState\settings.json')
-        (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows Terminal\settings.json')
-    )
-    $TerminalSettingsPath = $terminalSettingsCandidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-    if (-not $TerminalSettingsPath) { $TerminalSettingsPath = $storeTerminalSettings }
-}
+if (-not $TerminalSettingsPath) { $TerminalSettingsPath = Join-Path $env:LOCALAPPDATA 'Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\settings.json' }
 if (-not $StateDir) { $StateDir = Join-Path $env:LOCALAPPDATA 'AIAgents' }
 $installRecord = Join-Path $StateDir 'install.json'     # what this script created, so -Uninstall removes only that
 $wtProfileName = 'AI PowerShell'
 $statusLineScript = Join-Path $root 'statusline\claude.ps1'
-$aiShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AI PowerShell.lnk'
+$junctionPath = $env:AIAGENTS_LEGACY_JUNCTION
 
 $BEGIN = '# >>> AIAgents >>>'
 $END   = '# <<< AIAgents <<<'
@@ -103,13 +93,13 @@ $END
 
 # ---- helpers ----------------------------------------------------------------
 function _ai-backup {
-    # Keep timestamped backups for rollback.
+    # Keep timestamped rollback copies; never silently prune owner history.
     param([string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return }
     Copy-Item -LiteralPath $Path -Destination "$Path.bak-aiagents-$(Get-Date -Format yyyyMMdd-HHmmssfffffff)"
     $leaf = Split-Path -Leaf $Path
     $olds = @(Get-ChildItem -LiteralPath (Split-Path -Parent $Path) -Filter "$leaf.bak-aiagents-*" -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
-    # Keep timestamped backups for rollback.
+    # Preserve rollback history; installation never prunes the owner's backups.
 }
 function _ai-read-json {
     # An empty or missing file is an empty object, not $null (ConvertFrom-Json
@@ -234,8 +224,7 @@ if ($Uninstall) {
     } elseif (Test-Path -LiteralPath $TerminalSettingsPath) {
         Write-Host "  windows terminal profile '$wtProfileName' was not created by install.ps1 - left alone" -ForegroundColor DarkGray
     }
-    # 7. state dir (read the install record first: step 9 needs it)
-    $shortcutCreated = [bool](_ai-read-record).startMenuShortcut.created
+    # 7. state dir
     if (Test-Path -LiteralPath $StateDir) {
         if ($KeepState) { Write-Host "  state kept: $StateDir" -ForegroundColor DarkGray }
         elseif ($PSCmdlet.ShouldProcess($StateDir, 'Delete state directory')) {
@@ -250,12 +239,15 @@ if ($Uninstall) {
             Write-Host '  AIAGENTS_SILENT user env var removed' -ForegroundColor Green
         }
     }
-    # 9. Start Menu shortcut - only when this script created it
-    if ($shortcutCreated -and (Test-Path -LiteralPath $aiShortcut)) {
-        if ($PSCmdlet.ShouldProcess($aiShortcut, 'Remove Start Menu shortcut')) {
-            Remove-Item -LiteralPath $aiShortcut -Force
-            Write-Host "  shortcut removed: $aiShortcut" -ForegroundColor Green
-        }
+    # 9. module-path junction
+    if ($junctionPath -and (Test-Path -LiteralPath $junctionPath)) {
+        $it = Get-Item -LiteralPath $junctionPath -Force
+        if ($it.LinkType -in 'Junction', 'SymbolicLink') {
+            if ($PSCmdlet.ShouldProcess($junctionPath, "Remove $($it.LinkType) (target: $($it.Target))")) {
+                [IO.Directory]::Delete($junctionPath)      # removes the reparse point only, never the target
+                Write-Host "  junction removed: $junctionPath" -ForegroundColor Green
+            }
+        } else { Write-Host "  $junctionPath is a real directory, not a junction - left alone" -ForegroundColor Yellow }
     }
     Write-Host 'done. Open a new shell; nothing of AIAgents loads any more.' -ForegroundColor White
     return
@@ -289,17 +281,16 @@ if (-not $SkipStatusLine) {
     if (Test-Path -LiteralPath (Split-Path -Parent $SettingsPath)) {
         $json = _ai-read-json $SettingsPath
         $cur = "$($json.statusLine.command)"
-        . (Join-Path $root 'src\hidden.ps1')
-        $pythonw = Get-AiPythonw   # throws with install guidance when Python is missing
+        $pythonw = (Get-Command pythonw.exe -CommandType Application -ErrorAction SilentlyContinue).Source
+        if (-not $pythonw) { throw 'pythonw.exe is required for a console-free Claude status line; installation stopped.' }
         $statusCommand = '"' + $pythonw + '" "' + (Join-Path $root 'bin\claude-statusline.pyw') + '"'
         # Idempotent: leave the tested GUI-subsystem launcher alone.
         if ($cur -eq $statusCommand) {
             Write-Host "claude status line already wired: $SettingsPath" -ForegroundColor DarkGray
-        } elseif ($cur -and $cur -notmatch 'claude\.ps1|claude-statusline' -and -not $ReplaceStatusLine) {
-            Write-Host "claude status line left alone: $SettingsPath already has a status line that is not this toolkit's (use -ReplaceStatusLine to replace it)" -ForegroundColor Yellow
         } else {
-            # Keep a refresh interval you already set; default to a lazy one.
-            # Every render spawns one hidden pwsh per session, so avoid short intervals.
+            # Keep whatever refresh interval the owner already chose; default to a lazy
+            # hour. Every render spawns one hidden pwsh per session, so a short
+            # interval times ten sessions is a resource storm (seen 2026-09-29).
             $refresh = 3600
             try { if ($json.statusLine -and $json.statusLine.refreshInterval) { $refresh = [int]$json.statusLine.refreshInterval } } catch { }
             $json | Add-Member -NotePropertyName statusLine -NotePropertyValue ([pscustomobject]@{
@@ -325,7 +316,7 @@ if (-not $SkipStatusLine) {
 # module, hooks and panel). -File runs the script in the global scope, so what
 # it defines stays for the session. Matched by name; defaultProfile is never
 # touched. The record of whether WE created it is what lets -Uninstall remove
-# it without taking a profile you created by hand.
+# it without taking a profile the owner made by hand.
 if ($WindowsTerminalProfile) {
     if (Test-Path -LiteralPath $TerminalSettingsPath) {
         try {
@@ -346,11 +337,6 @@ if ($WindowsTerminalProfile) {
             foreach ($spec in $specs) {
                 $mine = @($wt.profiles.list | Where-Object name -eq $spec.Name) | Select-Object -First 1
                 $created = -not $mine
-                # Never overwrite a profile of the same name that this script did not create.
-                if ($mine -and "$($rec.($spec.Key).guid)" -ne "$($mine.guid)") {
-                    Write-Host "  Windows Terminal profile '$($spec.Name)' exists and was not created by install.ps1 - left alone" -ForegroundColor Yellow
-                    continue
-                }
                 if ($PSCmdlet.ShouldProcess($TerminalSettingsPath, "Configure '$($spec.Name)'")) {
                     _ai-backup $TerminalSettingsPath
                     if (-not $mine) {
@@ -362,7 +348,7 @@ if ($WindowsTerminalProfile) {
                     }
                     $mine | Add-Member -NotePropertyName hidden -NotePropertyValue ([bool]$spec.Footer) -Force
                     if ($spec.Footer) { $mine | Add-Member -NotePropertyName font -NotePropertyValue ([pscustomobject]@{size=10}) -Force }
-                    # Your prompt emits Terminal shell-integration marks;
+                    # The owner's prompt emits Terminal shell-integration marks;
                     # let clicks move the command-line cursor in both AI profiles.
                     $mine | Add-Member -NotePropertyName 'experimental.repositionCursorWithMouse' -NotePropertyValue $true -Force
                     $wt | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $TerminalSettingsPath -Encoding utf8
@@ -378,10 +364,31 @@ if ($WindowsTerminalProfile) {
     }
 }
 
+# The taskbar/Start Menu entry launches both panes in one wt.exe command. A
+# pane opened later with "-w 0" can land in a different Terminal window when
+# the shortcut has just created a new one.
+$aiShortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AI PowerShell.lnk'
+if (-not $Uninstall -and (Test-Path -LiteralPath $aiShortcut)) {
+    $pythonw = Get-Command pythonw.exe -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $pythonw) { throw 'pythonw.exe is required for the silent AI PowerShell taskbar launcher.' }
+    if ($PSCmdlet.ShouldProcess($aiShortcut, 'Configure native AI PowerShell taskbar launcher')) {
+        _ai-backup $aiShortcut
+        $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($aiShortcut)
+        $shortcut.TargetPath = $pythonw.Source
+        $shortcut.Arguments = '"' + (Join-Path $root 'bin\open-aipwsh.pyw') + '" --window new'
+        $shortcutDir = $env:AIAGENTS_SHORTCUT_DIR
+        if (-not $shortcutDir -or -not (Test-Path -LiteralPath $shortcutDir -PathType Container)) {
+            $shortcutDir = $env:USERPROFILE
+        }
+        $shortcut.WorkingDirectory = $shortcutDir
+        $shortcut.Save()
+    }
+}
+
 Write-Host ''
 Write-Host 'open a new shell, then try:' -ForegroundColor White
 Write-Host '  agents                    every AI agent, grouped by tab' -ForegroundColor DarkGray
 Write-Host '  tabname "my work"         name this tab' -ForegroundColor DarkGray
-Write-Host '  aitab "my work" -Launch codex   AI tab with a compact footer pane' -ForegroundColor DarkGray
+Write-Host '  aitab "my work" -Launch cj   AI tab with a compact footer pane' -ForegroundColor DarkGray
 Write-Host '  usage                     quota per provider and premium pool' -ForegroundColor DarkGray
 if ($NoProfileBlock) { Write-Host '  (no profile block: use the "AI PowerShell" tab, or Import-Module the manifest by path)' -ForegroundColor DarkGray }

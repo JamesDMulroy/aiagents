@@ -4,7 +4,6 @@ Used only by explicitly targeted AI PowerShell jobs. The process creation time
 is captured at scheduling time so Windows PID reuse cannot redirect a prompt.
 """
 import argparse
-import base64
 import ctypes
 import json
 import sys
@@ -41,12 +40,6 @@ kernel.GetProcessTimes.argtypes = [wintypes.HANDLE, ctypes.POINTER(FILETIME),
                                    ctypes.POINTER(FILETIME)]
 kernel.GetProcessTimes.restype = wintypes.BOOL
 kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
-kernel.GetExitCodeProcess.restype = wintypes.BOOL
-kernel.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
-                                              wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
-kernel.QueryFullProcessImageNameW.restype = wintypes.BOOL
-STILL_ACTIVE = 259
 kernel.AttachConsole.argtypes = [wintypes.DWORD]
 kernel.AttachConsole.restype = wintypes.BOOL
 kernel.FreeConsole.restype = wintypes.BOOL
@@ -152,35 +145,18 @@ def already_queued(log, pid, task_started):
     return False
 
 
-def open_process(pid):
-    """Open a handle the caller keeps until injection ends: it pins the PID."""
+def creation_filetime(pid):
     handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
     if not handle:
         raise OSError(ctypes.get_last_error(), "OpenProcess failed")
-    return handle
-
-
-def creation_filetime(handle):
-    created, exited, kernel_time, user_time = (FILETIME() for _ in range(4))
-    if not kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
-                                  ctypes.byref(kernel_time), ctypes.byref(user_time)):
-        raise OSError(ctypes.get_last_error(), "GetProcessTimes failed")
-    return (created.high << 32) | created.low
-
-
-def verify_live_codex(handle):
-    """Refuse unless the pinned process is still running and is codex.exe."""
-    code = wintypes.DWORD()
-    if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
-        raise OSError(ctypes.get_last_error(), "GetExitCodeProcess failed")
-    if code.value != STILL_ACTIVE:
-        raise RuntimeError("target process has exited; refusing to inject")
-    size = wintypes.DWORD(32768)
-    buffer = ctypes.create_unicode_buffer(size.value)
-    if not kernel.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
-        raise OSError(ctypes.get_last_error(), "QueryFullProcessImageNameW failed")
-    if not buffer.value.lower().endswith("\\codex.exe"):
-        raise RuntimeError("target process is not codex.exe; refusing to inject")
+    try:
+        created, exited, kernel_time, user_time = (FILETIME() for _ in range(4))
+        if not kernel.GetProcessTimes(handle, ctypes.byref(created), ctypes.byref(exited),
+                                      ctypes.byref(kernel_time), ctypes.byref(user_time)):
+            raise OSError(ctypes.get_last_error(), "GetProcessTimes failed")
+        return (created.high << 32) | created.low
+    finally:
+        kernel.CloseHandle(handle)
 
 
 def send(handle, chars):
@@ -206,9 +182,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--created-filetime", type=int, required=True)
-    message_group = parser.add_mutually_exclusive_group(required=True)
-    message_group.add_argument("--message")  # back-compat; prefer --message-b64
-    message_group.add_argument("--message-b64")
+    parser.add_argument("--message", required=True)
     parser.add_argument("--submit", choices=("enter", "tab", "auto"), default="enter")
     parser.add_argument("--session-file")
     parser.add_argument("--lock-file")
@@ -217,14 +191,8 @@ def main():
     log = Path(args.log)
     log.parent.mkdir(parents=True, exist_ok=True)
     outcome = {"at": datetime.now(timezone.utc).isoformat(), "pid": args.pid}
-    process = None
     try:
-        if args.message_b64 is not None:
-            message = base64.b64decode(args.message_b64, validate=True).decode("utf-8")
-        else:
-            message = args.message
-        process = open_process(args.pid)
-        actual = creation_filetime(process)
+        actual = creation_filetime(args.pid)
         if actual != args.created_filetime:
             raise RuntimeError("target PID creation time changed; refusing to inject")
         if args.lock_file and args.pid not in lock_owners(args.lock_file):
@@ -242,7 +210,6 @@ def main():
                     stream.write(json.dumps(outcome, ensure_ascii=False) + "\n")
                 return 0
         kernel.FreeConsole()  # detach from the hidden job host if attached
-        verify_live_codex(process)
         if not kernel.AttachConsole(args.pid):
             raise OSError(ctypes.get_last_error(), "AttachConsole failed")
         handle = None
@@ -250,7 +217,7 @@ def main():
             handle = kernel.CreateFileW("CONIN$", 0xC0000000, 3, None, 3, 0, None)
             if handle == wintypes.HANDLE(-1).value:
                 raise OSError(ctypes.get_last_error(), "CreateFileW CONIN$ failed")
-            text_count = send(handle, message)
+            text_count = send(handle, args.message)
             time.sleep(1.0)  # Codex can treat a burst as paste; submit separately
             submit_count = send(handle, "\r" if submit == "enter" else "\t")
             outcome.update(ok=True, text_events=text_count, submit_events=submit_count, submit=submit)
@@ -260,9 +227,6 @@ def main():
             kernel.FreeConsole()
     except Exception as error:
         outcome.update(ok=False, error=str(error))
-    finally:
-        if process:
-            kernel.CloseHandle(process)  # held until after FreeConsole: pins the PID
     with log.open("a", encoding="utf-8") as stream:
         stream.write(json.dumps(outcome, ensure_ascii=False) + "\n")
     return 0 if outcome["ok"] else 1

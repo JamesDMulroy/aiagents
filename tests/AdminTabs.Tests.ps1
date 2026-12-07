@@ -60,6 +60,7 @@ Describe 'footer colour follows the launching profile' {
         $env:WT_SESSION = 's'; $env:AIAGENTS_TAB = '1'; $env:AIAGENTS_OWNER_PID = [string]$PID; $env:AIAGENTS_NO_PANEL = $null
         $env:WT_PROFILE_ID = $script:AdminGuid
         $script:AiShellPanelOwner = 0
+        Mock Get-Command { [pscustomobject]@{ Source = $Name } }
         Mock Get-Command { [pscustomobject]@{Source='wt.exe'} } -ParameterFilter { $Name -eq 'wt.exe' }
         Mock _ai-is-elevated { $false }
         Mock _ai-footer-when-focused { }
@@ -124,6 +125,7 @@ Describe 'admin tab launcher (sudo inline)' {
         $env:WT_SESSION = 's'; $env:AIAGENTS_TAB = $null; $env:AIAGENTS_OWNER_PID = $null; $env:AIAGENTS_NO_PANEL = $null
         $env:WT_PROFILE_ID = $script:AdminGuid
         $script:AiShellPanelOwner = 0
+        Mock Get-Command { [pscustomobject]@{ Source = $Name } }
         Mock Get-Command { [pscustomobject]@{Source='wt.exe'} } -ParameterFilter { $Name -eq 'wt.exe' }
         Mock _ai-footer-when-focused { }
         Initialize-AiShellPanel -TabToken ('b' * 32) -Admin

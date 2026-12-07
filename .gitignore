@@ -1,19 +1,10 @@
-# Local state lives in %LOCALAPPDATA%\AIAgents, never in the repository.
-node_modules/
-__pycache__/
-*.pyc
-.tmp/
-.vscode/
-.idea/
+# local state lives in %LOCALAPPDATA%\AiAgents, never in the repo
 *.bak
 *.bak-*
 *.tmp
-*.log
-*.vtlog
-*.jsonl
-.env
-.env.*
-*.key
-*.pem
-accounts.json
-!examples/accounts.json
+.vscode/
+.tmp/
+node_modules/
+__pycache__/
+testResults.xml
+.piece-run.log

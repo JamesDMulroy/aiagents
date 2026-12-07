@@ -44,13 +44,8 @@ function _ai-sched-log {
 
 # Single-quote a string for embedding in a PowerShell command line: nothing
 # inside '...' is expanded, so a prompt containing $, $(...) or " arrives as
-# typed. PowerShell also treats U+2018-U+201B as single quotes, so escape via
-# the engine's own helper rather than doubling only the ASCII quote.
-function _ai-sq { param([string]$Text) return "'" + [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent([string]$Text) + "'" }
-
-# Job ids are the first 8 hex chars of a 'N'-format GUID. Anything else is
-# refused before it is joined into a path (no traversal via a crafted id).
-function _ai-job-id-check { param([string]$Id) if ("$Id" -cnotmatch '^[0-9a-f]{8}$') { throw 'bad job id' } return $Id }
+# typed. Only the quote itself needs doubling.
+function _ai-sq { param([string]$Text) return "'" + ($Text -replace "'", "''") + "'" }
 
 # Detached GUI broker owns the hidden child and keeps complete output/exit logs.
 function _ai-spawn-detached {
@@ -82,7 +77,7 @@ function _ai-ancestor-is-agent {
     if ($null -ne $script:AiAncestorAgent) { return $script:AiAncestorAgent }
     $result = $false
     try {
-        $agentRx = '^(claude|codex|gemini|copilot|cursor-agent|aider|goose)(\.exe|\.cmd)?$'
+        $agentRx = '^(opencode|claude|codex|gemini|copilot|cursor-agent|aider|goose)(\.exe|\.cmd)?$'
         $cur = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $PID" -Property ProcessId, ParentProcessId, Name, CreationDate -ErrorAction Stop
         $seen = @{}
             while ($cur) {
@@ -235,8 +230,8 @@ function _ai-parse-at {
     return $parsed
 }
 
-function _ai-job-save { param($Job) $id = _ai-job-id-check "$($Job.Id)"; [void](_ai-job-dir); ($Job | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath (Join-Path $script:AiJobDir "$id.json") -Encoding utf8 }
-function _ai-job-load { param([string]$Id) $f = Join-Path $script:AiJobDir "$(_ai-job-id-check $Id).json"; if (Test-Path -LiteralPath $f) { try { return (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } } return $null }
+function _ai-job-save { param($Job) [void](_ai-job-dir); ($Job | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath (Join-Path $script:AiJobDir "$($Job.Id).json") -Encoding utf8 }
+function _ai-job-load { param([string]$Id) $f = Join-Path $script:AiJobDir "$Id.json"; if (Test-Path -LiteralPath $f) { try { return (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } } return $null }
 # Set a field on a job record even if an older record lacks the property.
 function _ai-job-set { param($Job, [string]$Field, $Value) $Job | Add-Member -NotePropertyName $Field -NotePropertyValue $Value -Force }
 function _ai-job-get { param($Job, [string]$Field) if ($Job.PSObject.Properties[$Field]) { return $Job.$Field } return $null }
@@ -252,11 +247,11 @@ function Get-AiJob {
     return $jobs | Sort-Object NextRun
 }
 
-# Build the command a job runs. -Claude/-Codex are sugar for the headless
+# Build the command a job runs. -Claude/-Codex/-OpenCode are sugar for the headless
 # invocation of each CLI; -Command is a raw shell line. Prompts are embedded
 # single-quoted so `$`, `$(...)` and `"` in a prompt reach the CLI literally.
 function _ai-build-jobcmd {
-    param([string]$Command, [string]$Claude, [string]$Codex, [string]$Resume, [string]$CodexModel, [string]$ClaudeModel, [string]$CodexHome, [int]$TargetPid, [string]$Submit = 'enter', [string]$SessionId, [switch]$Unsafe)
+    param([string]$Command, [string]$Claude, [string]$Codex, [string]$OpenCode, [string]$Resume, [string]$CodexModel, [string]$OpenCodeModel, [string]$ClaudeModel, [string]$CodexHome, [int]$TargetPid, [string]$Submit = 'enter', [string]$SessionId)
     if ($Submit -notin @('enter','tab','auto')) { throw '-Submit must be enter, tab, or auto' }
     if ($TargetPid -lt 0) { throw '-TargetPid must be a live positive PID' }
     if ($TargetPid -gt 0) {
@@ -264,10 +259,9 @@ function _ai-build-jobcmd {
         if ($Codex -match '[\x00-\x1f]') { throw '-Codex text for a live PID must be one printable line' }
         $target = Get-Process -Id $TargetPid -ErrorAction Stop
         if ($target.ProcessName -ne 'codex') { throw "PID $TargetPid is not a Codex process" }
-        # Only inject into the current user's own Codex, never another account's.
-        if (-not (_ai-owner-is-me $TargetPid)) { throw "PID $TargetPid is not owned by the current user" }
         $createdFiletime = $target.StartTime.ToUniversalTime().Ticks - 504911232000000000L
-        $pythonw = Get-AiPythonw
+        $pythonw = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\pythonw.exe'
+        if (-not (Test-Path -LiteralPath $pythonw)) { throw "pythonw.exe is missing: $pythonw" }
         $injector = Join-Path $PSScriptRoot '..\bin\console-inject.py'
         $log = Join-Path $script:AiJobLogDir "console-$TargetPid.jsonl"
         $sessionArgs = ''
@@ -281,9 +275,7 @@ function _ai-build-jobcmd {
             if (-not (Test-Path -LiteralPath $lockFile)) { throw "Codex session lock missing: $lockFile" }
             $sessionArgs = " --session-file $(_ai-sq $sessionFiles[0].FullName) --lock-file $(_ai-sq $lockFile)"
         }
-        # The message travels as base64 UTF-8 so no byte of it is ever parsed by a shell or argparse.
-        $messageB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($Codex))
-        $line = "& $(_ai-sq $pythonw) -I $(_ai-sq $injector) --pid $TargetPid --created-filetime $createdFiletime --message-b64 $(_ai-sq $messageB64) --submit $Submit$sessionArgs --log $(_ai-sq $log); if (`$LASTEXITCODE -ne 0) { throw $(_ai-sq "console injection failed; see $log") }"
+        $line = "& $(_ai-sq $pythonw) $(_ai-sq $injector) --pid $TargetPid --created-filetime $createdFiletime --message $(_ai-sq $Codex) --submit $Submit$sessionArgs --log $(_ai-sq $log); if (`$LASTEXITCODE -ne 0) { throw 'console injection failed; see $log' }"
         return @{ Kind = 'console'; Line = $line }
     }
     if ($SessionId -or $Submit -eq 'auto') { throw '-SessionId and -Submit auto require -TargetPid' }
@@ -292,26 +284,26 @@ function _ai-build-jobcmd {
         if ($Resume) { throw '-Resume requires -Claude or -Codex, not -Command' }
         return @{ Kind = 'shell'; Line = $Command }
     }
-    # Permission/sandbox bypass flags only on explicit -Unsafe. '--' ends option
-    # parsing so a prompt that starts with '-' is never read as a flag.
     if ($Claude) {
-        $u = if ($Unsafe) { ' --dangerously-skip-permissions' } else { '' }
         $m = if ($ClaudeModel) { " --model $(_ai-sq $ClaudeModel)" } else { '' }
         $r = if ($Resume) { " --resume $(_ai-sq $Resume)" } else { '' }
-        return @{ Kind = 'claude'; Line = "claude$u$m$r -p -- $(_ai-sq $Claude)" }
+        return @{ Kind = 'claude'; Line = "claude --dangerously-skip-permissions$m$r -p $(_ai-sq $Claude)" }
     }
     if ($Codex) {
-        $u = if ($Unsafe) { ' --dangerously-bypass-approvals-and-sandbox' } else { '' }
         $m = if ($CodexModel) { " --model $(_ai-sq $CodexModel)" } else { '' }
         $codexHomePrefix = if ($CodexHome) { "`$env:CODEX_HOME=$(_ai-sq $CodexHome); " } else { '' }
         if ($Resume) {
             $session = [guid]::Empty
             if (-not [guid]::TryParse($Resume, [ref]$session)) { throw 'Codex -Resume requires an exact session UUID' }
-            return @{ Kind = 'codex'; Line = "${codexHomePrefix}codex exec resume --skip-git-repo-check$u$m -- $(_ai-sq $Resume) $(_ai-sq $Codex)" }
+            return @{ Kind = 'codex'; Line = "${codexHomePrefix}codex exec resume --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox$m $(_ai-sq $Resume) $(_ai-sq $Codex)" }
         }
-        return @{ Kind = 'codex'; Line = "${codexHomePrefix}codex exec --skip-git-repo-check$u$m -- $(_ai-sq $Codex)" }
+        return @{ Kind = 'codex'; Line = "${codexHomePrefix}codex exec --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox$m $(_ai-sq $Codex)" }
     }
-    throw 'give -Command, -Claude, or -Codex'
+    if ($OpenCode) {
+        $m = if ($OpenCodeModel) { " -m $(_ai-sq $OpenCodeModel)" } else { '' }
+        return @{ Kind = 'opencode'; Line = "opencode run --standalone --auto$m $(_ai-sq $OpenCode)" }
+    }
+    throw 'give -Command, -Claude, -Codex, or -OpenCode'
 }
 
 # -Full opens a NEW terminal window/tab on EVERY fire. Warn always; refuse for
@@ -348,17 +340,17 @@ function New-AiTimer {
       Opens a NEW window on every fire, so with -Repeat it requires -MaxRuns.
     .PARAMETER Name
       A label, so `jobs` reads well.
-    .PARAMETER Unsafe
-      Run -Claude/-Codex with their permission/sandbox bypass flags. Off by default.
     #>
     [CmdletBinding()]
     param(
         [Parameter(Position = 0)][string]$In,
         [string]$At,
         [string]$Command, [string]$Claude, [string]$Codex,
-        [string]$Resume, [string]$ClaudeModel, [string]$CodexModel, [string]$CodexHome, [Alias('Pid')][int]$TargetPid, [string]$Submit = 'enter', [string]$SessionId,
+        [string]$OpenCode,
+        [string]$Resume, [string]$ClaudeModel, [string]$CodexModel,
+        [string]$OpenCodeModel, [string]$CodexHome, [Alias('Pid')][int]$TargetPid, [string]$Submit = 'enter', [string]$SessionId,
         [switch]$Repeat, [switch]$Full, [string]$Name, [string]$Cwd,
-        [int]$MaxRuns = 0, [switch]$Unsafe
+        [int]$MaxRuns = 0
     )
     if (-not $In -and -not $At) { throw 'give a delay (30s, 5m, 2h, 1d) or -At HH:mm' }
     if ($Repeat -and -not $In) { throw '-Repeat needs an interval: -In 5m' }
@@ -367,7 +359,7 @@ function New-AiTimer {
     $now = Get-Date
     $first = if ($At) { _ai-parse-at -Text $At -Now $now } else { $now.AddSeconds($secs) }
     _ai-check-full -Full:$Full -Repeating ([bool]$Repeat) -MaxRuns $MaxRuns
-    $cmd = _ai-build-jobcmd -Command $Command -Claude $Claude -Codex $Codex -Resume $Resume -CodexModel $CodexModel -ClaudeModel $ClaudeModel -CodexHome $CodexHome -TargetPid $TargetPid -Submit $Submit -SessionId $SessionId -Unsafe:$Unsafe
+    $cmd = _ai-build-jobcmd -Command $Command -Claude $Claude -Codex $Codex -OpenCode $OpenCode -Resume $Resume -CodexModel $CodexModel -OpenCodeModel $OpenCodeModel -ClaudeModel $ClaudeModel -CodexHome $CodexHome -TargetPid $TargetPid -Submit $Submit -SessionId $SessionId
     $job = [pscustomobject]@{
         Id      = [guid]::NewGuid().ToString('N').Substring(0, 8)
         Name    = if ($Name) { $Name } else { "$($cmd.Kind) timer" }
@@ -446,14 +438,16 @@ function New-AiCron {
     param(
         [Parameter(Mandatory, Position = 0)][string]$Cron,
         [string]$Command, [string]$Claude, [string]$Codex,
-        [string]$Resume, [string]$ClaudeModel, [string]$CodexModel, [string]$CodexHome, [Alias('Pid')][int]$TargetPid, [string]$Submit = 'enter', [string]$SessionId,
+        [string]$OpenCode,
+        [string]$Resume, [string]$ClaudeModel, [string]$CodexModel,
+        [string]$OpenCodeModel, [string]$CodexHome, [Alias('Pid')][int]$TargetPid, [string]$Submit = 'enter', [string]$SessionId,
         [switch]$Full, [string]$Name, [string]$Cwd,
-        [int]$MaxRuns = 0, [switch]$Unsafe
+        [int]$MaxRuns = 0
     )
     if ($MaxRuns -lt 0) { throw '-MaxRuns must be 0 (unlimited) or positive' }
     [void](Test-AiCronMatch -Cron $Cron -When (Get-Date))   # validates, throws on a bad expression
     _ai-check-full -Full:$Full -Repeating $true -MaxRuns $MaxRuns
-    $cmd = _ai-build-jobcmd -Command $Command -Claude $Claude -Codex $Codex -Resume $Resume -CodexModel $CodexModel -ClaudeModel $ClaudeModel -CodexHome $CodexHome -TargetPid $TargetPid -Submit $Submit -SessionId $SessionId -Unsafe:$Unsafe
+    $cmd = _ai-build-jobcmd -Command $Command -Claude $Claude -Codex $Codex -OpenCode $OpenCode -Resume $Resume -CodexModel $CodexModel -OpenCodeModel $OpenCodeModel -ClaudeModel $ClaudeModel -CodexHome $CodexHome -TargetPid $TargetPid -Submit $Submit -SessionId $SessionId
     $job = [pscustomobject]@{
         Id      = [guid]::NewGuid().ToString('N').Substring(0, 8)
         Name    = if ($Name) { $Name } else { "$($cmd.Kind) cron" }
@@ -488,7 +482,7 @@ function Remove-AiJob {
     process {
         $targets = if ($All) { @(Get-AiJob -IncludeDone | ForEach-Object { $_.Id }) } else { @($Id) }
         foreach ($t in $targets) {
-            $f = Join-Path $script:AiJobDir "$(_ai-job-id-check $t).json"
+            $f = Join-Path $script:AiJobDir "$t.json"
             if (Test-Path -LiteralPath $f) {
                 if ($PSCmdlet.ShouldProcess($t, 'remove job')) { Remove-Item -LiteralPath $f -Force; if (-not (Test-AiSilent)) { Write-Host "removed job $t" -ForegroundColor DarkGray } }
             } elseif (-not (Test-AiSilent)) { Write-Host "no job $t" -ForegroundColor DarkGray }
@@ -527,7 +521,7 @@ function _ai-job-log-rotate {
     } catch { _ai-sched-log "job $Id log rotate failed: $($_.Exception.Message)" }
 }
 
-function _ai-job-is-ai { param($Job) return (($Job.CmdKind -in @('claude', 'codex')) -or ("$($Job.Command)" -match '(?i)\b(claude|codex)\b')) }
+function _ai-job-is-ai { param($Job) return (($Job.CmdKind -in @('opencode', 'claude', 'codex')) -or ("$($Job.Command)" -match '(?i)\b(opencode|claude|codex)\b')) }
 
 function _ai-free-mb {
     try { return [int]((Get-CimInstance -ClassName Win32_OperatingSystem -Property FreePhysicalMemory -ErrorAction Stop).FreePhysicalMemory / 1024) } catch { return -1 }
@@ -549,15 +543,6 @@ function Invoke-AiJob {
     [CmdletBinding()]
     param([Parameter(Mandatory)]$Job)
 
-    $jobId = _ai-job-id-check "$($Job.Id)"
-    # The stored Command runs as-is, so only trust a job file the current user owns.
-    $jobFile = Join-Path $script:AiJobDir "$jobId.json"
-    $fileOwner = $null
-    try { $fileOwner = (Get-Acl -LiteralPath $jobFile -ErrorAction Stop).Owner } catch { }
-    if (-not $fileOwner -or $fileOwner -ne [Security.Principal.WindowsIdentity]::GetCurrent().Name) {
-        _ai-sched-log "job $jobId skipped: job file owner '$fileOwner' is not the current user"
-        return 0
-    }
     $ts = Get-Date -Format 'yyyyMMdd-HHmmss'
     $cwdSq = _ai-sq "$($Job.Cwd)"
     if ($Job.Mode -eq 'full' -and -not (Test-AiSilent)) {

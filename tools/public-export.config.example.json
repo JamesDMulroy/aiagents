@@ -1,0 +1,12 @@
+{
+  "exclude": [
+    "tests/fixtures/private/*"
+  ],
+  "privatePatterns": [
+    "internal\\.example"
+  ],
+  "privateRemotes": [
+    "internal\\.example"
+  ],
+  "useBuiltInPatterns": true
+}

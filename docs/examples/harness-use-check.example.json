@@ -1,0 +1,7 @@
+{
+  "workers": ["worker-a", "worker-b", "worker-c"],
+  "workerKey": "to",
+  "timeKey": "ts",
+  "windowHours": 4,
+  "minPieces": 1
+}

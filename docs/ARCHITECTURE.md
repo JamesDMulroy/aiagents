@@ -11,7 +11,7 @@
 | `bin/footer-view.cjs`, `src/footer-viewport.cjs`, `bin/footer-feed.ps1` | Top-anchored footer viewport, wheel navigation, and hidden data feed |
 | `src/agents.ps1`, `src/process-snapshot.ps1` | Process discovery, ancestry and PID-reuse checks, provider labels, separate Admin and normal caches |
 | `src/usage.ps1` | Provider adapters, cached quotas, paged Codex thread catalog, probe cleanup |
-| `bin/codex-launch.ps1` | Same-console account selection; approval bypass only for accounts marked `unsafe` |
+| `bin/codex-launch.ps1` | Same-console account selection and owner-requested trust behavior |
 | `src/hidden.ps1`, `bin/hidden-worker.pyw` | Hidden scheduled-worker creation, output receipts, kernel-owned descendant lifetime |
 | `src/schedule.ps1`, `src/scheduler.ps1` | Saved schedules, launch accounting, scheduler lifecycle |
 | `statusline/claude.ps1` | Claude-specific data adapter and optional native Claude footer |

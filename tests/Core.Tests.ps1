@@ -1,6 +1,6 @@
 #requires -Version 7.0
 # Core tests: state writes, ancestry, tab roots, the shared snapshot, protection.
-# Run:  Invoke-Pester .\tests
+# Run:  Invoke-Pester ./tests
 # Every test uses a scratch LOCALAPPDATA, so real state is never touched, and
 # nothing here opens a window, starts the scheduler or kills a process.
 
@@ -78,25 +78,6 @@ Describe '_ai-mask-secrets' {
     }
 }
 
-Describe '_ai-model-families' {
-    It 'uses the public defaults when no config exists' {
-        Remove-Item -LiteralPath (Join-Path $script:Scratch 'AIAgents\config.json') -Force -ErrorAction SilentlyContinue
-        @(_ai-model-families) | Should -Be @('Opus', 'Sonnet', 'Haiku')
-    }
-    It 'reads configured model families' {
-        $path = Join-Path $script:Scratch 'AIAgents\config.json'
-        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
-        Set-Content -LiteralPath $path -Value '{"modelFamilies":["Opus","Zeta"]}'
-        @(_ai-model-families) | Should -Be @('Opus', 'Zeta')
-    }
-    It 'uses the public defaults when modelFamilies is not an array' {
-        $path = Join-Path $script:Scratch 'AIAgents\config.json'
-        [void][IO.Directory]::CreateDirectory((Split-Path -Parent $path))
-        Set-Content -LiteralPath $path -Value '{"modelFamilies":"x"}'
-        @(_ai-model-families) | Should -Be @('Opus', 'Sonnet', 'Haiku')
-    }
-}
-
 Describe '_ai-ancestors and _ai-tab-root' {
     BeforeAll {
         $t0 = Get-Date '2026-09-29 10:00:00'
@@ -142,8 +123,7 @@ Describe 'shared snapshot' {
     It 'ignores a recent snapshot made by the old positional title mapper' {
         $f = Join-Path $script:Scratch 'AIAgents\agents.json'
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $f))
-        $at = (Get-Date).ToUniversalTime().AddSeconds(-30).ToString('o')
-        Set-Content -LiteralPath $f -Value ('{"at":"' + $at + '","agents":[{"Pid":41148,"TabName":"my-project~"}]}')
+        Set-Content -LiteralPath $f -Value '{"at":"2026-10-09T10:00:00Z","agents":[{"Pid":41148,"TabName":"netusb-hub~"}]}'
         _ai-snapshot-read -MaxAgeSec 300 | Should -BeNullOrEmpty
     }
     It 'returns a fresh process walk when the shared cache cannot be replaced' {
@@ -201,7 +181,6 @@ Describe 'Protect-AiSession' {
 
 Describe 'Stop-AiAgent binding' {
     It 'accepts piped agents by Pid property and does not throw on an empty pipeline' {
-        Mock Get-AiAgent { @() }
         { @() | Stop-AiAgent -WhatIf } | Should -Not -Throw
         { Get-AiAgent -Orphans | Stop-AiAgent -WhatIf } | Should -Not -Throw
     }
@@ -225,21 +204,21 @@ Describe 'tab name identity' {
     It 'does not turn a shared Codex cwd or a terminal title position into a PID identity' {
         $started = Get-Date '2026-10-09 10:00:00'
         $agents = @(
-            [pscustomobject]@{ Pid = 41148; TabPid = 5212; ParentPid = 5212; Brand = 'codex'; Kind = 'agent'; Started = $started; CommandLine = 'codex -C C:\src' }
-            [pscustomobject]@{ Pid = 62212; TabPid = 11888; ParentPid = 11888; Brand = 'codex'; Kind = 'agent'; Started = $started.AddSeconds(1); CommandLine = 'codex -C C:\src' }
+            [pscustomobject]@{ Pid = 41148; TabPid = 5212; ParentPid = 5212; Brand = 'codex'; Kind = 'agent'; Started = $started; CommandLine = 'codex -C C:\Work' }
+            [pscustomobject]@{ Pid = 62212; TabPid = 11888; ParentPid = 11888; Brand = 'codex'; Kind = 'agent'; Started = $started.AddSeconds(1); CommandLine = 'codex -C C:\Work' }
         )
         $tabs = @(
-            [pscustomobject]@{ Pid = 5212; Name = ''; Cwd = 'C:\src' }
-            [pscustomobject]@{ Pid = 11888; Name = ''; Cwd = 'C:\src' }
+            [pscustomobject]@{ Pid = 5212; Name = ''; Cwd = 'C:\Work' }
+            [pscustomobject]@{ Pid = 11888; Name = ''; Cwd = 'C:\Work' }
         )
         $names = _ai-tab-name-map -Results $agents -Registry $tabs -Sidecars @{}
-        $names[5212] | Should -Be 'src'
-        $names[11888] | Should -Be 'src'
-        @($names.Values | Where-Object { $_ -match 'Astra|~' }).Count | Should -Be 0
+        $names[5212] | Should -Be 'Work'
+        $names[11888] | Should -Be 'Work'
+        @($names.Values | Where-Object { $_ -match 'KiCad|Astra|~' }).Count | Should -Be 0
     }
     It 'keeps exact tab registry and Claude PID sidecar names' {
         $agents = @([pscustomobject]@{ Pid = 301; TabPid = 201; ParentPid = 201; Brand = 'claude'; Kind = 'agent'; Started = Get-Date })
-        $tabs = @([pscustomobject]@{ Pid = 201; Name = ''; Cwd = 'C:\src' }, [pscustomobject]@{ Pid = 202; Name = 'Owner task'; Cwd = 'C:\src' })
+        $tabs = @([pscustomobject]@{ Pid = 201; Name = ''; Cwd = 'C:\Work' }, [pscustomobject]@{ Pid = 202; Name = 'Owner task'; Cwd = 'C:\Work' })
         $names = _ai-tab-name-map -Results $agents -Registry $tabs -Sidecars @{ 'claude-301' = [pscustomobject]@{ session_name = 'Claude work' } }
         $names[201] | Should -Be 'Claude work'
         $names[202] | Should -Be 'Owner task'
@@ -260,7 +239,7 @@ Describe 'Codex brand rule' {
             (($name -match $rule.Exe) -or ("$exe $cmd" -match $rule.Cmd)) | Should -BeTrue
             "$name $cmd" -match $rule.Helper | Should -BeTrue -Because "$name is a tool a Codex shell ran"
         }
-        'codex.exe codex -C C:\src' -match $rule.Helper | Should -BeFalse
+        'codex.exe codex -C C:\Work' -match $rule.Helper | Should -BeFalse
         'node.exe node C:\npm\node_modules\@openai\codex\bin\codex.js' -match $rule.Helper | Should -BeFalse
     }
 }

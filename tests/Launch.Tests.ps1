@@ -9,7 +9,6 @@ BeforeAll {
     @{ accounts = @(
         @{ alias = 'ta'; command = 'codex'; envVar = 'CODEX_HOME'; configDir = '%USERPROFILE%\.codex-test-a' }
         @{ alias = 'tb'; command = 'codex'; envVar = 'CODEX_HOME'; configDir = '%USERPROFILE%\.codex-test-b' }
-        @{ alias = 'tu'; command = 'codex'; envVar = 'CODEX_HOME'; configDir = '%USERPROFILE%\.codex-test-u'; unsafe = $true }
     ) } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:AccountsFile -Encoding utf8
     $env:AIAGENTS_ACCOUNTS = $script:AccountsFile
     $env:AIPWSH_SETTINGS = Join-Path ([IO.Path]::GetTempPath()) "aiagents-test-no-settings-$PID.json"
@@ -30,8 +29,18 @@ Describe 'Codex aliases' {
         Mock Get-CodexExePath { 'Capture-Codex' }
         $script:SavedCwd = (Get-Location).Path
         $script:SavedHome = $env:CODEX_HOME
+        $script:HadSilent = Test-Path Env:AIAGENTS_SILENT
+        $script:SavedSilent = $env:AIAGENTS_SILENT
+        Remove-Item Env:AIAGENTS_SILENT -ErrorAction SilentlyContinue
     }
-    AfterEach { $env:CODEX_HOME = $script:SavedHome }
+    AfterEach {
+        $env:CODEX_HOME = $script:SavedHome
+        if ($script:HadSilent) {
+            $env:AIAGENTS_SILENT = $script:SavedSilent
+        } else {
+            Remove-Item Env:AIAGENTS_SILENT -ErrorAction SilentlyContinue
+        }
+    }
     It 'preserves cwd and restores the original account home' {
         $env:CODEX_HOME = 'previous-home'
         codex-ta
@@ -46,23 +55,19 @@ Describe 'Codex aliases' {
         ($script:Captured -join '|') | Should -Be $firstArgs
         $script:CapturedHome | Should -Be $script:HomeB
     }
-    It 'keeps Codex approvals, sandbox and directory trust by default' {
+    It 'bypasses approvals and hooks, keeps one server in the current process, and omits missing drives' {
         codex-ta
-        ($script:Captured -join ' ') | Should -Not -Match 'dangerously'
-        ($script:Captured -join ' ') | Should -Not -Match 'trust_level'
-        $script:Captured | Should -Not -Contain '--add-dir'
-        $script:Captured | Should -Contain '-C'
-    }
-    It 'adds the approval/sandbox bypass only for an account marked unsafe' {
-        codex-tu
         $script:Captured | Should -Contain '--dangerously-bypass-approvals-and-sandbox'
-        ($script:Captured -join ' ') | Should -Not -Match 'trust_level'
+        $script:Captured | Should -Contain '--dangerously-bypass-hook-trust'
+        $script:Captured | Should -Contain '--no-daemon'
+        $script:Captured | Should -Not -Contain '--add-dir'
+        ($script:Captured -join ' ') | Should -Match 'trust_level="trusted"'
     }
     It 'forwards an explicit cwd once, including spaces' {
-        codex-tb -C 'C:\src\directory with spaces' --no-daemon
+        codex-tb -C 'C:\Work\directory with spaces' --no-daemon
         @($script:Captured | Where-Object { $_ -ceq '-C' }).Count | Should -Be 1
         @($script:Captured | Where-Object { $_ -eq '--no-daemon' }).Count | Should -Be 1
-        $script:Captured | Should -Contain 'C:\src\directory with spaces'
+        $script:Captured | Should -Contain 'C:\Work\directory with spaces'
         (Get-Location).Path | Should -Be $script:SavedCwd
     }
     It 'restores the home even when executable resolution fails' {

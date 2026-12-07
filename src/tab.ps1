@@ -10,7 +10,7 @@
 #
 #   aitab                    open an AI tab (shell on top, agent panel below)
 #   aitab "B2 Verification"  ...named, so every other view labels it that way
-#   aitab -Launch work       ...and start an account alias (here `work`) in it straight away
+#   aitab -Launch cw         ...and start an account alias (here `cw`) in it straight away
 #   aipanel                  open or reopen the footer below this pane
 #
 # The panel lines up the whole chain of command at full depth. An orchestrator
@@ -26,8 +26,6 @@
 
 $script:AiPaneDir = Join-Path $env:LOCALAPPDATA 'AIAgents\panes'
 
-# _ai-clean (strips control characters from untrusted text) lives in src/accounts.ps1.
-
 function _ai-panel-age {
     param([TimeSpan]$T)
     if ($T.TotalDays -ge 1) { return ('{0}d' -f [int]$T.TotalDays) }
@@ -40,11 +38,9 @@ function _ai-panel-age {
 # Segments are @{ t = text; c = colour }.
 function _ai-row {
     param([object[]]$Segments, [string]$Right, [string]$RightColor = 'DarkGray', [int]$Width = 100)
-    $Right = _ai-clean $Right
-    $plain = ($Segments | ForEach-Object { _ai-clean $_.t }) -join ''
+    $plain = ($Segments | ForEach-Object { $_.t }) -join ''
     foreach ($s in $Segments) {
-        $t = _ai-clean $s.t
-        if ($s.c) { Write-Host $t -ForegroundColor $s.c -NoNewline } else { Write-Host $t -NoNewline }
+        if ($s.c) { Write-Host $s.t -ForegroundColor $s.c -NoNewline } else { Write-Host $s.t -NoNewline }
     }
     if ($Right) {
         $pad = $Width - $plain.Length - $Right.Length - 1
@@ -104,7 +100,7 @@ function _ai-cell {
     $left = $Width
     foreach ($s in $Segments) {
         if ($left -le 0) { break }
-        $t = _ai-clean $s.t
+        $t = "$($s.t)"
         if ($t.Length -gt $left) { $t = $t.Substring(0, $left) }
         if ($s.c) { Write-Host $t -ForegroundColor $s.c -NoNewline } else { Write-Host $t -NoNewline }
         $left -= $t.Length
@@ -121,7 +117,7 @@ function _ai-fit-rows {
         $out = [System.Collections.Generic.List[object]]::new()
         foreach ($s in @($row)) {
             if ($left -le 0) { break }
-            $t = _ai-clean $s.t
+            $t = "$($s.t)"
             $copy = @{}; foreach ($k in $s.Keys) { $copy[$k] = $s[$k] }
             if ($t.Length -gt $left) { $t = $t.Substring(0, $left) }
             $copy.t = $t
@@ -318,7 +314,7 @@ function Show-AiPanel {
 
     $target = if ($TabPid) { $TabPid } else { _ai-panel-target -SessionId $SessionId }
     if (-not $target) {
-        Write-Host "AI panel: no shell pane registered for session $(_ai-clean $SessionId)" -ForegroundColor Red
+        Write-Host "AI panel: no shell pane registered for session $SessionId" -ForegroundColor Red
         return
     }
 
@@ -411,7 +407,7 @@ function Show-AiPanel {
             } catch {
                 $message = $_.Exception.Message
                 if ($message -ne $st.LastError) {
-                    Write-Host "  footer refresh failed; retrying: $(_ai-clean $message)" -ForegroundColor DarkYellow
+                    Write-Host "  footer refresh failed; retrying: $message" -ForegroundColor DarkYellow
                     $st.LastError = $message
                 }
             }
@@ -798,8 +794,8 @@ $script:AiPanelRegDir = Join-Path $env:LOCALAPPDATA 'AIAgents\panels'
 
 function _ai-config-panel-size {
     try {
-        $cfg = _ai-json-read -Path (Join-Path $env:LOCALAPPDATA 'AIAgents\config.json')
-        if ($null -ne $cfg.panelSize) { $v = [double]$cfg.panelSize; if ($v -gt 0.05 -and $v -lt 0.9) { return $v } }
+        $raw = Get-AiSetting -Name 'panelSize' -Default 0.2
+        if ($null -ne $raw) { $v = [double]$raw; if ($v -gt 0.05 -and $v -lt 0.9) { return $v } }
     } catch { }
     return 0.2
 }
@@ -999,7 +995,7 @@ function Write-AiTabTokenFile {
 
 function Read-AiTabTokenFile {
     # {Pid, Start} of the live owner a token file names, else $null.
-    [CmdletBinding()] param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$Token)
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Token)
     $path = Join-Path (_ai-tab-token-dir) "token-$Token.json"
     if (-not (Test-Path -LiteralPath $path)) { return $null }
     try {
@@ -1014,7 +1010,7 @@ function Read-AiTabTokenFile {
 # Finds the shell a footer belongs to: token file first, then the command line
 # of a non-elevated owner. $null after $TimeoutSec without an owner.
 function Resolve-AiTabOwner {
-    [CmdletBinding()] param([Parameter(Mandatory)][ValidatePattern('^[0-9a-f]{32}$')][string]$Token, [int]$TimeoutSec = 90, [int]$PollMs = 250)
+    [CmdletBinding()] param([Parameter(Mandatory)][string]$Token, [int]$TimeoutSec = 90, [int]$PollMs = 250)
     $deadline = [datetime]::UtcNow.AddSeconds($TimeoutSec); $n = 0
     while ($true) {
         $owner = Read-AiTabTokenFile -Token $Token
@@ -1110,8 +1106,8 @@ function Start-AiPanelHere {
     $token = $env:AIAGENTS_TAB_TOKEN
     $live = @(Get-CimInstance Win32_Process | Where-Object {
         $_.CommandLine -match ('footer-view\.cjs --tab-pid ' + $tabPid + '(?:\s|$)') -or
-        ($token -and $_.CommandLine -match ('footer-view\.cjs --tab-token ' + [regex]::Escape($token) + '(?:\s|$)')) -or
-        $_.CommandLine -match ('AIAgents\\panes\\tab-' + $tabPid + '-panel\.ps1')
+        ($token -and $_.CommandLine -match ('footer-view\.cjs --tab-token ' + $token + '(?:\s|$)')) -or
+        $_.CommandLine -match ('AIAgents\panes\tab-' + $tabPid + '-panel\.ps1')
     })
     if ($live.Count -gt 0) { return }
     $env:AIAGENTS_TAB = '1'
@@ -1151,7 +1147,7 @@ function Stop-AiPanel {
     if (-not $panels) { Write-Host 'nothing to stop.' -ForegroundColor DarkGray; return }
     foreach ($p in $panels) {
         Set-Content -LiteralPath (Join-Path $script:AiPanelRegDir "$($p.Tab).$($p.Pid).stop") -Value 'stop' -Encoding ascii
-        Write-Host (_ai-clean "asked panel $($p.Pid) of tab $($p.Tab) to close") -ForegroundColor DarkGray
+        Write-Host "asked panel $($p.Pid) of tab $($p.Tab) to close" -ForegroundColor DarkGray
     }
 }
 
@@ -1211,7 +1207,7 @@ function _ai-launcher-remember {
 #   - a command proxy re-resolves its target if the remembered path has gone
 function _ai-launch-proxy-text {
     param([string]$Name, [string]$Source, [string]$Original)
-    $q = { param($s) [System.Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent("$s") }
+    $q = { param($s) "$s" -replace "'", "''" }
     $modName = try { $ExecutionContext.SessionState.Module.Name } catch { $null }
     if (-not $modName) { $modName = 'AIAgents' }
     $resolve = if ($Original) {
@@ -1232,10 +1228,7 @@ if (-not (Test-Path -LiteralPath $__t)) {
 {RESOLVE}
 if ($MyInvocation.ExpectingInput) { $input | & $__t @args } else { & $__t @args }
 '@
-    # {NAME} sits in a comment line: escape it and strip control characters (line
-    # breaks included) so it cannot start a code line. {NAME} goes in first so a
-    # name containing '{RESOLVE}' is not expanded inside the comment.
-    return $body.Replace('{NAME}', (& $q (_ai-clean $Name)).Replace('{RESOLVE}', '{ RESOLVE }')).Replace('{RESOLVE}', $resolve)
+    return $body.Replace('{NAME}', $Name).Replace('{RESOLVE}', $resolve)
 }
 
 function Register-AiLaunchHook {

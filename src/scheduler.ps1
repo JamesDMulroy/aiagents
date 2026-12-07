@@ -13,8 +13,7 @@
 $script:AiSchedHeartbeat = Join-Path $env:LOCALAPPDATA 'AIAgents\scheduler.beat'
 $script:AiSchedLog       = Join-Path $env:LOCALAPPDATA 'AIAgents\scheduler.log'
 $script:AiSchedKeepalive = Join-Path $env:LOCALAPPDATA 'AIAgents\scheduler.keepalive'
-# Per-user, per-session name: another account cannot squat on the mutex and stop our scheduler.
-$script:AiSchedMutexName = "Local\AIAgentsScheduler-$([Security.Principal.WindowsIdentity]::GetCurrent().User.Value)"
+$script:AiSchedMutexName = 'Global\AIAgentsScheduler'
 
 function Test-AiSchedulerRunning {
     [CmdletBinding()] param()
@@ -37,30 +36,26 @@ function _ai-scheduler-wanted {
 }
 function _ai-sched-config {
     # MinFreeMB: a claude/codex job is skipped (and retried next tick) while free
-    # physical memory is below this. config.json key: minFreeMB.
+    # physical memory is below this. Setting key: minFreeMB.
     $c = @{ UsageRefreshSec = 120; KeepaliveSec = 600; MinFreeMB = 0 }
     try {
-        $cf = Join-Path $env:LOCALAPPDATA 'AIAgents\config.json'
-        if (Test-Path -LiteralPath $cf) {
-            $j = Get-Content -LiteralPath $cf -Raw | ConvertFrom-Json
-            foreach ($key in @('usageRefreshSec', 'keepaliveSec', 'minFreeMB')) {
-                $value = $j.$key
-                if ($null -eq $value) { continue }
-                $parsed = 0
-                $validInteger = [int]::TryParse([string]$value, [ref]$parsed)
-                $validRange = if ($key -eq 'minFreeMB') { $parsed -ge 0 -and $parsed -le 1048576 } else { $parsed -ge 1 -and $parsed -le 86400 }
-                if ($validInteger -and $validRange) {
-                    switch ($key) {
-                        'usageRefreshSec' { $c.UsageRefreshSec = $parsed }
-                        'keepaliveSec' { $c.KeepaliveSec = $parsed }
-                        'minFreeMB' { $c.MinFreeMB = $parsed }
-                    }
-                } else {
-                    _ai-sched-log "config.json invalid $key; keeping default"
+        foreach ($key in @('usageRefreshSec', 'keepaliveSec', 'minFreeMB')) {
+            $value = Get-AiSetting -Name $key -Default $null
+            if ($null -eq $value) { continue }
+            $parsed = 0
+            $validInteger = [int]::TryParse([string]$value, [ref]$parsed)
+            $validRange = if ($key -eq 'minFreeMB') { $parsed -ge 0 -and $parsed -le 1048576 } else { $parsed -ge 1 -and $parsed -le 86400 }
+            if ($validInteger -and $validRange) {
+                switch ($key) {
+                    'usageRefreshSec' { $c.UsageRefreshSec = $parsed }
+                    'keepaliveSec' { $c.KeepaliveSec = $parsed }
+                    'minFreeMB' { $c.MinFreeMB = $parsed }
                 }
+            } else {
+                _ai-sched-log "setting $key is invalid; keeping the default"
             }
         }
-    } catch { _ai-sched-log "config.json unreadable: $($_.Exception.Message)" }
+    } catch { _ai-sched-log "settings unreadable: $($_.Exception.Message)" }
     return $c
 }
 
@@ -69,10 +64,6 @@ function _ai-sched-config {
 # has touched the keepalive for a while.
 function Start-AiSchedulerLoop {
     [CmdletBinding()] param([int]$TickSeconds = 5)
-    # Job files under %LOCALAPPDATA% are user-writable and their Command runs
-    # verbatim, so an elevated loop would turn any user-level write into admin
-    # code execution (an elevation path). Never run jobs elevated.
-    if (_ai-is-elevated) { _ai-sched-log "loop: refusing to run elevated (pid $PID); job files are user-writable"; return }
     $mutex = $null
     try {
         $mutex = New-Object System.Threading.Mutex($false, $script:AiSchedMutexName)
@@ -167,9 +158,7 @@ function _ai-orphan-helpers {
 
 function Invoke-AiReap {
     <#.SYNOPSIS Ask only verified abandoned AIAgents panels to exit. Never kill by name or age.#>
-    # -Helpers opts in to stopping orphaned brand helpers; the default only asks
-    # registered panels to exit and never kills anything.
-    [CmdletBinding(SupportsShouldProcess)] param([switch]$Helpers)
+    [CmdletBinding(SupportsShouldProcess)] param()
     $script:AiReapBlocked = @()
     $script:AiReapStuck = @()
     $procs = @(Get-CimInstance Win32_Process)
@@ -197,20 +186,11 @@ function Invoke-AiReap {
     # is known to have exited (OrphanOf). Its only purpose died with that agent.
     # Exact PID with a start-time match, never by name; protected, keepalive and
     # reap-protect processes are spared, and so is anything whose owner is unknown.
-    # Opt-in only, never elevated, and only processes owned by the current user.
-    $helperRows = @()
-    if ($Helpers -and (_ai-is-elevated)) { _ai-sched-log 'reap: -Helpers skipped (elevated)' }
-    elseif ($Helpers) { $helperRows = @(_ai-orphan-helpers) }
-    foreach ($r in $helperRows) {
+    foreach ($r in @(_ai-orphan-helpers)) {
         $target = "$($r.Brand) helper $($r.Pid) ($($r.Name)); owner $($r.OrphanOf) is gone"
-        if (-not (_ai-owner-is-me ([int]$r.Pid))) { continue }
         if (-not $PSCmdlet.ShouldProcess($target, 'Stop')) { continue }
         try {
-            # One handle: verify start time and kill through the same object,
-            # so a pid recycled between check and kill is never hit.
-            $p = Get-Process -Id ([int]$r.Pid) -ErrorAction SilentlyContinue
-            if (-not ($p -and $r.Started -and [Math]::Abs(($p.StartTime - $r.Started).TotalSeconds) -lt 1)) { continue }
-            $p.Kill()
+            Stop-Process -Id $r.Pid -Force -ErrorAction Stop
             _ai-sched-log "reap: stopped orphan $target"
             $ended += [int]$r.Pid
         } catch {
@@ -243,14 +223,23 @@ function Stop-AiScheduler {
 function Register-AiSchedulerAtLogon {
     <#
     .SYNOPSIS
-      Registers a logon task that starts the pythonw hidden-worker broker. The broker runs pwsh without a console, allowing the scheduler to survive a reboot while you are logged on.
-      Skip this if reboot persistence is not needed.
+      OPTIONAL: survive a full reboot. The reap-proof WMI daemon needs nothing -
+      it is started on demand and cannot be killed by an AI shell. A process
+      cannot outlive a reboot on its own, though, so persisting across one needs
+      a logon hook. This registers a minimal one that runs pwsh under
+      `conhost.exe --headless` (no console is ever created, so nothing can
+      flash), with a hidden task setting and an interactive-logon principal (the
+      task only runs while you are logged on, which is what at-logon means).
+      No VBS, no third-party script. The command line carries the 'keepalive'
+      working directory so the global reaper spares the daemon. Skip it if you
+      do not need reboot persistence.
     #>
     [CmdletBinding()] param()
     $moduleRoot = Split-Path -Parent $PSScriptRoot
     $manifest = Join-Path $moduleRoot 'AIAgents.psd1'
     $pwsh = Get-AiPwsh
-    $pythonw = Get-AiPythonw
+    $pythonw = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\pythonw.exe'
+    if (-not (Test-Path -LiteralPath $pythonw)) { throw 'Invisible scheduler startup requires pythonw.exe.' }
     $broker = Join-Path $moduleRoot 'bin\hidden-worker.pyw'
     $keep = _ai-keepalive-dir
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes("Import-Module $(_ai-sq $manifest) -DisableNameChecking; Start-AiSchedulerLoop"))

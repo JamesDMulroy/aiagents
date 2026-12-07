@@ -16,25 +16,11 @@
 #   match  strings that identify it: an email containing one, or a status-line
 #          tag equal to one, belongs to this account
 #   pools  model pools to keep visible as "not reported" when absent
-#   workerModel  default model when bin\piece.ps1 hands this account a piece
-#   fallback     what piece.ps1 suggests when this account's quota is used up
-#   unsafe       true = launchers add the CLI's own approval/sandbox bypass flags
-#                (codex: --dangerously-bypass-approvals-and-sandbox). Default false.
 # configDir may contain %VARS% and a leading ~.
 #
 # Dot-sourced by the module, the Claude status line and bin\codex-launch.ps1,
 # so it must stay standalone and Windows PowerShell 5.1 compatible.
 # ============================================================================
-
-# Strips terminal control characters from text that came from files, process
-# command lines or providers before it reaches the terminal, so a name cannot
-# inject escape sequences. -KeepLayout keeps tab and newline.
-function _ai-clean {
-    param([AllowNull()][object]$Text, [switch]$KeepLayout)
-    if ($null -eq $Text) { return '' }
-    if ($KeepLayout) { return ("$Text" -replace '[\x00-\x08\x0b-\x1f\x7f-\x9f]', '') }
-    return ("$Text" -replace '[\x00-\x1f\x7f-\x9f]', '')
-}
 
 function _ai-acct-expand {
     param([string]$Path)
@@ -89,7 +75,7 @@ function _ai-acct-new {
     if (-not $alias -or -not $command) { return $null }
     # The brand is the CLI's own name (a path or .exe/.cmd suffix is dropped).
     $brand = ([IO.Path]::GetFileNameWithoutExtension(($command -split '\s+')[0])).ToLowerInvariant()
-    $kind = if ($brand -match 'claude') { 'claude' } elseif ($brand -match 'codex') { 'codex' } else { 'other' }
+    $kind = if ($brand -match 'claude') { 'claude' } elseif ($brand -match 'codex') { 'codex' } elseif ($brand -match 'opencode') { 'opencode' } else { 'other' }
     $id = if ("$($Raw.id)") { "$($Raw.id)" } else { $alias }
     $provider = if ($id -eq 'default') { $brand } else { "$brand $id" }
     $name = "$($Raw.name)"
@@ -107,6 +93,8 @@ function _ai-acct-new {
         $dir = switch ($kind) {
             'claude' { if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' } }
             'codex'  { if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' } }
+            # OpenCode uses its standard data directory and does not need an env var.
+            'opencode' { Join-Path $env:USERPROFILE '.local\share\opencode' }
             default  { '' }
         }
     }
@@ -126,9 +114,6 @@ function _ai-acct-new {
         Display   = $display
         Match     = @($Raw.match | Where-Object { "$_" } | ForEach-Object { "$_" })
         Pools     = @($Raw.pools | Where-Object { "$_" } | ForEach-Object { "$_" })
-        WorkerModel = "$($Raw.workerModel)"
-        Fallback  = "$($Raw.fallback)"
-        Unsafe    = ($Raw.unsafe -eq $true)
         Source    = $Source
     }
 }
@@ -179,6 +164,7 @@ function Get-AiAccount {
         foreach ($d in @(
             @{ command = 'claude'; dir = '.claude'; envVar = 'CLAUDE_CONFIG_DIR' }
             @{ command = 'codex'; dir = '.codex'; envVar = 'CODEX_HOME' }
+            @{ command = 'opencode'; dir = '.local\share\opencode'; envVar = $null } # no env var
         )) {
             $path = Join-Path $env:USERPROFILE $d.dir
             if (-not (Test-Path -LiteralPath $path) -or $dirs.ContainsKey((_ai-acct-dirkey $path))) { continue }

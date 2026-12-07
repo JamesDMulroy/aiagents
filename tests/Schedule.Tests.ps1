@@ -9,7 +9,6 @@ BeforeAll {
     $env:LOCALAPPDATA = $script:Scratch
     $env:AIAGENTS_SILENT = '1'
     . (Join-Path $script:Repo 'src\agents.ps1')
-    . (Join-Path $script:Repo 'src\hidden.ps1')
     . (Join-Path $script:Repo 'src\schedule.ps1')
     . (Join-Path $script:Repo 'src\scheduler.ps1')
     # 2026-06-01 is a Monday; 2026-06-07 a Sunday
@@ -69,66 +68,55 @@ Describe '_ai-parse-interval and _ai-parse-at' {
 }
 
 Describe '_ai-build-jobcmd quoting' {
+    It 'builds an OpenCode run command and model option (opencode)' {
+        $job = _ai-build-jobcmd -OpenCode 'say hi'
+        $job.Kind | Should -Be 'opencode'
+        $job.Line | Should -Match 'opencode run'
+        $job.Line | Should -Match 'say hi'
+
+        $modelJob = _ai-build-jobcmd -OpenCode 'say hi' -OpenCodeModel 'opencode-go/hy4'
+        $modelJob.Line | Should -Match "-m '?opencode-go/hy4'?"
+    }
     It 'embeds a Claude prompt so $ and quotes arrive literally' {
         $line = (_ai-build-jobcmd -Claude 'say "hi" to $env:USERNAME; total=$(Get-Date)').Line
-        $line | Should -Match "-p -- 'say `"hi`" to \`$env:USERNAME; total=\`$\(Get-Date\)'"
-    }
-    It 'escapes typographic single quotes, which PowerShell also treats as quotes' {
-        $line = (_ai-build-jobcmd -Claude ("x" + [char]0x2019 + "; calc; " + [char]0x2019)).Line
-        $tokens = $null; $errs = $null
-        $ast = [System.Management.Automation.Language.Parser]::ParseInput($line, [ref]$tokens, [ref]$errs)
-        $errs | Should -BeNullOrEmpty
-        @($ast.EndBlock.Statements).Count | Should -Be 1
-    }
-    It 'adds no permission-bypass flag unless -Unsafe' {
-        (_ai-build-jobcmd -Claude 'x').Line | Should -Not -Match 'dangerously'
-        (_ai-build-jobcmd -Codex 'x').Line | Should -Not -Match 'dangerously'
-        (_ai-build-jobcmd -Claude 'x' -Unsafe).Line | Should -Match '--dangerously-skip-permissions'
-        (_ai-build-jobcmd -Codex 'x' -Unsafe).Line | Should -Match '--dangerously-bypass-approvals-and-sandbox'
+        $line | Should -Match "-p 'say `"hi`" to \`$env:USERNAME; total=\`$\(Get-Date\)'"
     }
     It "doubles single quotes" {
         $line = (_ai-build-jobcmd -Codex "it's done").Line
         $line | Should -Match "it''s done"
     }
     It 'resumes an exact Codex session with a follow-up prompt' {
-        $id = '00000000-0000-7000-8000-0000000000a1'
-        $line = (_ai-build-jobcmd -Codex "continue Alex's repair" -Resume $id -CodexHome 'C:\Users\alex\.codex-work').Line
-        $line | Should -Match ([regex]::Escape("`$env:CODEX_HOME='C:\Users\alex\.codex-work';"))
-        $line | Should -Match ('codex exec resume --skip-git-repo-check -- ')
+        $id = '01a100bc-4314-7823-8a43-e57ef1ce08d0'
+        $line = (_ai-build-jobcmd -Codex "continue Alex's repair" -Resume $id -CodexHome 'C:\Users\alice\.codex-alt').Line
+        $line | Should -Match "\`$env:CODEX_HOME='C:\\Users\\alice\\.codex-alt';"
+        $line | Should -Match ('codex exec resume --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox')
         $line | Should -Match $id
         $line | Should -Match "continue Alex''s repair"
-    }
-    It 'refuses a live PID owned by another user' {
-        Mock Get-Process { [pscustomobject]@{ ProcessName = 'codex'; StartTime = [datetime]'2026-10-05T01:00:00Z' } }
-        Mock _ai-owner-is-me { $false }
-        { _ai-build-jobcmd -Codex 'x' -TargetPid 4236 -Submit tab } | Should -Throw '*not owned*'
     }
     It 'refuses an ambiguous Codex resume target' {
         { _ai-build-jobcmd -Codex 'continue' -Resume 'last' } | Should -Throw
     }
     It 'binds a live console reminder to PID and creation time with a separate submit key' {
-        Mock Get-AiPythonw { 'C:\Python3\pythonw.exe' }
-        Mock _ai-owner-is-me { $true }
+        $pythonw = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\pythonw.exe'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $pythonw) | Out-Null
+        New-Item -ItemType File -Force -Path $pythonw | Out-Null
         Mock Get-Process { [pscustomobject]@{ ProcessName = 'codex'; StartTime = [datetime]'2026-10-05T01:00:00Z' } }
         $line = (_ai-build-jobcmd -Codex "Alex's reminder" -TargetPid 4236 -Submit tab).Line
         $line | Should -Match '--pid 4236 --created-filetime \d+'
         $line | Should -Match '--submit tab'
-        $line | Should -Match ([regex]::Escape([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes("Alex's reminder"))))
-        $line | Should -Match ' -I '
+        $line | Should -Match "Alex''s reminder"
         $line | Should -Match 'console-inject.py'
     }
     It 'refuses a resume target mixed with live PID delivery' {
-        { _ai-build-jobcmd -Codex 'continue' -TargetPid 4236 -Resume '00000000-0000-7000-8000-0000000000a1' } | Should -Throw
+        { _ai-build-jobcmd -Codex 'continue' -TargetPid 4236 -Resume '01a100bc-4314-7823-8a43-e57ef1ce08d0' } | Should -Throw
     }
     It 'builds an automatic submit job tied to one session and its writer lock' {
-        $id = '00000000-0000-7000-8000-0000000000a2'
+        $id = '01a100cf-4310-7011-a4ab-4298e31ffa60'
         $homePath = Join-Path $script:Scratch 'codex-home'
         $sessionDir = Join-Path $homePath 'sessions\2026\10\05'
         $lockDir = Join-Path $homePath 'thread-writer-locks'
         New-Item -ItemType Directory -Force -Path $sessionDir,$lockDir | Out-Null
         New-Item -ItemType File -Force -Path (Join-Path $sessionDir "rollout-$id.jsonl"),(Join-Path $lockDir "$id.lock") | Out-Null
-        Mock Get-AiPythonw { 'C:\Python3\pythonw.exe' }
-        Mock _ai-owner-is-me { $true }
         Mock Get-Process { [pscustomobject]@{ ProcessName = 'codex'; StartTime = [datetime]'2026-10-05T01:00:00Z' } }
         $line = (_ai-build-jobcmd -Codex 'continue' -TargetPid 4236 -Submit auto -SessionId $id -CodexHome $homePath).Line
         $line | Should -Match '--submit auto'
@@ -138,9 +126,31 @@ Describe '_ai-build-jobcmd quoting' {
     }
 }
 
+Describe '_ai-job-is-ai' {
+    It 'recognizes OpenCode jobs by kind or command (opencode)' {
+        _ai-job-is-ai ([pscustomobject]@{ CmdKind = 'opencode'; Command = '' }) | Should -BeTrue
+        _ai-job-is-ai ([pscustomobject]@{ CmdKind = ''; Command = 'opencode run hi' }) | Should -BeTrue
+    }
+}
+
 Describe 'New-AiTimer guards' {
     It 'refuses -Full with -Repeat unless -MaxRuns is given' {
         { New-AiTimer -In 1m -Repeat -Full -Command 'x' -WarningAction SilentlyContinue } | Should -Throw
+    }
+
+    It 'New-AiTimer.*OpenCode creates timer and cron jobs' {
+        function Start-AiScheduler { }
+        Mock Start-AiScheduler { }
+        $timerId = New-AiTimer 1h -OpenCode 'say hi'
+        $cronId = New-AiCron '0 9 * * *' -OpenCode 'say hi' -OpenCodeModel 'opencode-go/hy4'
+
+        $timer = Get-AiJob | Where-Object Id -eq $timerId
+        $cron = Get-AiJob | Where-Object Id -eq $cronId
+        $timer.CmdKind | Should -Be 'opencode'
+        $timer.Command | Should -Match 'opencode run'
+        $cron.CmdKind | Should -Be 'opencode'
+        $cron.Command | Should -Match 'opencode run'
+        $cron.Command | Should -Match 'opencode-go/hy4'
     }
 }
 

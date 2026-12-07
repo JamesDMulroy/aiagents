@@ -25,7 +25,7 @@ $script:AiHome = Split-Path -Parent $PSScriptRoot
 
 # Flags that never take a value. The parser needs to know, or `-repeat 5m`
 # would swallow the delay as the value of -repeat.
-$script:AiCliSwitches = @('json', 'all', 'here', 'detached', 'refresh', 'repeat', 'full', 'persist', 'diff', 'keep', 'whatif', 'passthru', 'nogroup', 'quiet', 'unsafe', 'helpers')
+$script:AiCliSwitches = @('json', 'all', 'here', 'detached', 'refresh', 'repeat', 'full', 'persist', 'diff', 'keep', 'whatif', 'passthru', 'nogroup', 'quiet')
 
 # ---------------------------------------------------------------------------
 # The one table: every verb, its group, usage, flags and an example. `help`
@@ -44,8 +44,8 @@ function _ai-cli-manifest {
         # ---- Name -------------------------------------------------------------
         [ordered]@{ group = 'Name'; name = 'tabname'; usage = 'tabname <name>'; summary = 'Name this terminal tab; the name becomes the group heading everywhere (agents, panel, status line). Shell alias too.'; flags = @('<name>'); example = 'aiagents tabname "B2 verification"' }
         # ---- Schedule ---------------------------------------------------------
-    [ordered]@{ group = 'Schedule'; name = 'timer';  alias = 'aitimer'; usage = 'timer <in> (-Claude|-Codex|-Command <text>) [-pid <live Codex PID> | -resume <session UUID>] [-submit enter|tab|auto] [-at <HH:mm>] [-repeat] [-name <n>] [-unsafe]'; summary = 'Fire once or repeat silently. -Codex -pid writes text and a separate submit key to the exact live console without changing focus.'; flags = @('<in: 30s|5m|2h|1d>', '-Claude "..." | -Codex "..." | -Command "..."', '-pid <live Codex PID>', '-submit enter|tab|auto (auto needs -sessionid and -codexhome)', '-sessionid <live Codex session UUID>', '-resume <saved Claude or Codex session UUID>', '-codexhome <absolute Codex home>', '-at "HH:mm" | "tomorrow HH:mm"', '-repeat', '-maxruns <n>', '-full', '-name <n>', '-cwd <dir>', '-claudemodel <m>', '-codexmodel <m>', '-json'); example = 'aiagents timer 5m -Codex "Continue the task" -pid 4236 -submit auto -sessionid "<session-uuid>" -codexhome "%USERPROFILE%\.codex"' }
-    [ordered]@{ group = 'Schedule'; name = 'cron';   alias = 'aicron';  usage = 'cron "<m h dom mon dow>" (-Claude|-Codex|-Command <text>) [-pid <live Codex PID> | -resume <session UUID>] [-submit enter|tab|auto] [-name <n>] [-unsafe]'; summary = 'Standard 5-field cron. -Codex -pid submits to a live console; auto reads that session state to choose Enter or Tab. -resume follows up a saved CLI session when it has no active writer.'; flags = @('"<m h dom mon dow>"', '-Claude|-Codex|-Command "..."', '-pid <live Codex PID>', '-submit enter|tab|auto (auto needs -sessionid and -codexhome)', '-sessionid <live Codex session UUID>', '-resume <saved Claude or Codex session UUID>', '-codexhome <absolute Codex home>', '-maxruns <n>', '-full', '-name <n>', '-cwd <dir>', '-json'); example = 'aiagents cron "*/5 * * * *" -Codex "Continue the task; remove this job when done" -pid 4236 -submit auto -sessionid "<session-uuid>" -codexhome "%USERPROFILE%\.codex" -name "task-keepalive"' }
+     [ordered]@{ group = 'Schedule'; name = 'timer';  alias = 'aitimer';  usage = 'timer <in> (-Claude|-Codex|-OpenCode|-Command <text>) [-pid <live Codex PID> | -resume <session UUID>] [-submit enter|tab|auto] [-at <HH:mm>] [-repeat] [-name <n>]'; summary = 'Fire once or repeat silently. -Codex -pid writes text and a separate submit key to the exact live console without changing focus.'; flags = @('<in: 30s|5m|2h|1d>', '-Claude "..." | -Codex "..." | -OpenCode "..." | -Command "..."', '-pid <live Codex PID>', '-submit enter|tab|auto (auto needs -sessionid and -codexhome)', '-sessionid <live Codex session UUID>', '-resume <saved Claude or Codex session UUID>', '-codexhome <absolute Codex home>', '-at "HH:mm" | "tomorrow HH:mm"', '-repeat', '-maxruns <n>', '-full', '-name <n>', '-cwd <dir>', '-claudemodel <m>', '-codexmodel <m>', '-opencodemodel <m>', '-json'); example = 'aiagents timer 5m -Codex "Continue the task" -pid 4236 -submit auto -sessionid "<session-uuid>" -codexhome "%USERPROFILE%\.codex"' }
+     [ordered]@{ group = 'Schedule'; name = 'cron';   alias = 'aicron';  usage = 'cron "<m h dom mon dow>" (-Claude|-Codex|-OpenCode|-Command <text>) [-pid <live Codex PID> | -resume <session UUID>] [-submit enter|tab|auto] [-name <n>]'; summary = 'Standard 5-field cron. -Codex -pid submits to a live console; auto reads that session state to choose Enter or Tab. -resume follows up a saved CLI session when it has no active writer.'; flags = @('"<m h dom mon dow>"', '-Claude|-Codex|-OpenCode|-Command "..."', '-pid <live Codex PID>', '-submit enter|tab|auto (auto needs -sessionid and -codexhome)', '-sessionid <live Codex session UUID>', '-resume <saved Claude or Codex session UUID>', '-codexhome <absolute Codex home>', '-maxruns <n>', '-full', '-name <n>', '-cwd <dir>', '-opencodemodel <m>', '-json'); example = 'aiagents cron "*/5 * * * *" -Codex "Continue the task; remove this job when done" -pid 4236 -submit auto -sessionid "<session-uuid>" -codexhome "%USERPROFILE%\.codex" -name "task-keepalive"' }
         [ordered]@{ group = 'Schedule'; name = 'jobs';   usage = 'jobs [-all] [-json]'; summary = 'List scheduled timers/cron jobs.'; flags = @('-all (include finished)', '-json'); example = 'aiagents jobs -json' }
         [ordered]@{ group = 'Schedule'; name = 'run';    usage = 'run <id> [-json]'; summary = 'Fire a scheduled job now.'; flags = @('<id>', '-json'); example = 'aiagents run deploy-check' }
         [ordered]@{ group = 'Schedule'; name = 'remove'; usage = 'remove <id>... | remove -all [-json]'; summary = 'Delete a job (or all).'; flags = @('<id>', '-all', '-json'); example = 'aiagents remove deploy-check' }
@@ -58,7 +58,7 @@ function _ai-cli-manifest {
         [ordered]@{ group = 'Shell'; name = 'silent';  usage = 'silent on|off|status [-persist] [-json]'; summary = 'Toggle silent mode for THIS shell (process scope). -persist makes it the default for every new shell of this user.'; flags = @('on|off|status', '-persist', '-json'); example = 'aiagents silent on' }
         [ordered]@{ group = 'Shell'; name = 'transcript'; usage = 'transcript on|off|status [-json]'; summary = 'Log everything in this tab to %LOCALAPPDATA%\AIAgents\transcripts\<tab>-<stamp>.txt (Start-Transcript, append).'; flags = @('on|off|status', '-json'); example = 'aiagents transcript on' }
         [ordered]@{ group = 'Shell'; name = 'clean';   usage = 'clean [-whatif] [-json]'; summary = 'Remove stale toolkit state: dead-pid ident/panel entries, old .tmp files, old job logs, dead panel scripts, finished jobs older than 7 days. Never touches live entries.'; flags = @('-whatif', '-json'); example = 'aiagents clean -whatif' }
-        [ordered]@{ group = 'Shell'; name = 'reap';    usage = 'reap [-helpers] [-json]'; summary = "Close the toolkit's OWN strays (leftover panel panes, a scheduler daemon still up with no jobs). With -helpers, also kill orphaned agent helpers you own (a tool such as Codex's rg.exe whose launcher and owning agent have both exited; exact PID + start time + owner SID; never when elevated). Safe and fast - run it often. Never touches your shells, interactive tabs, shells hosting a live AI, or anything tagged keepalive/reap-protect."; flags = @('-helpers', '-json'); example = 'aiagents reap' }
+        [ordered]@{ group = 'Shell'; name = 'reap';    usage = 'reap [-json]'; summary = "Kill the toolkit's OWN stray processes (leftover panel panes, a scheduler daemon still up with no jobs) and orphaned agent helpers (a tool such as Codex's rg.exe whose launcher and owning agent have both exited; exact PID + start time). Safe and fast - run it often. Never touches your shells, interactive tabs, shells hosting a live AI, or anything tagged keepalive/reap-protect."; flags = @('-json'); example = 'aiagents reap' }
         [ordered]@{ group = 'Shell'; name = 'watch';   usage = 'watch <every> [-diff] "<command>"'; summary = 'Re-run a command in this pane every interval; -diff prints only when its output changed. In-process, Ctrl+C stops. Shell alias: watch { ... }.'; flags = @('<every: 2s|30s|5m>', '-diff', '"<command>"'); example = 'aiagents watch 5s -diff "git status --short"' }
         [ordered]@{ group = 'Shell'; name = 'capabilities'; usage = 'capabilities'; summary = 'This manifest as JSON (for AIs).'; flags = @(); example = 'aiagents capabilities' }
         [ordered]@{ group = 'Shell'; name = 'help';    usage = 'help [command]'; summary = 'Grouped human help; with a command, its usage, flags and example.'; flags = @('[command]'); example = 'aiagents help timer' }
@@ -252,9 +252,9 @@ function Invoke-AIAgents {
             $at = _p 'at'
             if (-not $in -and -not $at) { throw 'timer needs a delay (aiagents timer 5m -Claude "...") or -at HH:mm' }
             $tp = @{
-                Command = (_p 'command'); Claude = (_p 'claude'); Codex = (_p 'codex')
-                Resume = (_p 'resume'); ClaudeModel = (_p 'claudemodel'); CodexModel = (_p 'codexmodel'); CodexHome = (_p 'codexhome'); TargetPid = [int](_p 'pid'); Submit = $(if (_p 'submit') { _p 'submit' } else { 'enter' }); SessionId = (_p 'sessionid')
-                Repeat = (_s 'repeat'); Full = (_s 'full'); Name = (_p 'name'); Cwd = (_p 'cwd'); Unsafe = (_s 'unsafe')
+                Command = (_p 'command'); Claude = (_p 'claude'); Codex = (_p 'codex'); OpenCode = (_s 'opencode')
+                Resume = (_p 'resume'); ClaudeModel = (_p 'claudemodel'); CodexModel = (_p 'codexmodel'); OpenCodeModel = (_s 'opencodemodel'); CodexHome = (_p 'codexhome'); TargetPid = [int](_p 'pid'); Submit = $(if (_p 'submit') { _p 'submit' } else { 'enter' }); SessionId = (_p 'sessionid')
+                Repeat = (_s 'repeat'); Full = (_s 'full'); Name = (_p 'name'); Cwd = (_p 'cwd')
             }
             $tparams = (Get-Command New-AiTimer).Parameters
             if ($in) { $tp.In = $in }
@@ -267,9 +267,9 @@ function Invoke-AIAgents {
             $expr = if ($pos.Count) { $pos[0] } else { (_p 'expr') }
             if (-not $expr) { throw 'cron needs an expression, e.g. aiagents cron "0 9 * * 1-5" -Claude "..."' }
             $cp = @{
-                Cron = $expr; Command = (_p 'command'); Claude = (_p 'claude'); Codex = (_p 'codex')
-                Resume = (_p 'resume'); ClaudeModel = (_p 'claudemodel'); CodexModel = (_p 'codexmodel'); CodexHome = (_p 'codexhome'); TargetPid = [int](_p 'pid'); Submit = $(if (_p 'submit') { _p 'submit' } else { 'enter' }); SessionId = (_p 'sessionid')
-                Full = (_s 'full'); Name = (_p 'name'); Cwd = (_p 'cwd'); Unsafe = (_s 'unsafe')
+                Cron = $expr; Command = (_p 'command'); Claude = (_p 'claude'); Codex = (_p 'codex'); OpenCode = (_s 'opencode')
+                Resume = (_p 'resume'); ClaudeModel = (_p 'claudemodel'); CodexModel = (_p 'codexmodel'); OpenCodeModel = (_s 'opencodemodel'); CodexHome = (_p 'codexhome'); TargetPid = [int](_p 'pid'); Submit = $(if (_p 'submit') { _p 'submit' } else { 'enter' }); SessionId = (_p 'sessionid')
+                Full = (_s 'full'); Name = (_p 'name'); Cwd = (_p 'cwd')
             }
             if ((_p 'maxruns') -and (Get-Command New-AiCron).Parameters.ContainsKey('MaxRuns')) { $cp.MaxRuns = [int](_p 'maxruns') }
             $id = New-AiCron @cp
@@ -354,7 +354,7 @@ function Invoke-AIAgents {
             # AI sessions. A stray it could not kill is almost always ELEVATED: a
             # non-admin shell cannot end an admin process, so run `aiagents reap`
             # from an elevated AI PowerShell to clear those.
-            $r = @(Invoke-AiReap -Helpers:(_s 'helpers'))
+            $r = @(Invoke-AiReap)
             $blocked = @($script:AiReapBlocked)
             $stuck = @($script:AiReapStuck)
             if (Test-AiSilent) { [pscustomobject]@{ reaped = $r; blocked_need_elevation = $blocked; unkillable = $stuck } | ConvertTo-Json -Compress }
@@ -439,7 +439,12 @@ function Invoke-AIAgents {
     }
 }
 
-# _ai-is-elevated is defined in src/agents.ps1 (loaded first).
+function _ai-is-elevated {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        return ([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    } catch { return $false }
+}
 
 function Start-AiShell {
     <#.SYNOPSIS Open one AI PowerShell tab with its provider-neutral footer.#>

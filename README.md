@@ -1,233 +1,133 @@
-# AIAgents
+# AI PowerShell
 
-Run many AI coding agents of any brand as one team, from PowerShell on Windows.
+AI PowerShell is the custom shell application in this repository. It uses native PowerShell 7 in Windows Terminal and adds process ownership, a compact agent/usage pane, account launchers, and scheduled work. The Terminal profile starts `bin/aipwsh-init.ps1`, which loads the standard PowerShell profiles before the AI module. The native working pane retains Windows Terminal's scrollbar and normal key handling.
 
-AIAgents is a PowerShell 7 module plus a few small helpers. It lets you:
+## Open and use it
 
-- **See every agent.** Claude Code, Codex, OpenCode, Gemini or any other CLI: which processes are running, which terminal tab started them, what they spawned, and which helpers were left behind when their agent exited.
-- **Track quota.** One table of what each account and premium pool has left (Codex through its local app-server, Claude through its status-line payload, OpenCode Go through its usage API). A provider with no quota source is shown as "not reported", never guessed.
-- **Route work to the cheapest capable model.** Accounts are plain data. You describe each CLI login once, and the routing guide in [docs/ROUTING.md](docs/ROUTING.md) shows how to choose a model by job type and fall back when a pool is used up.
-- **Gate oversized work.** `bin/piece.ps1` hands one small, fully specified piece (at most 3 files, a short brief, a test command) to a worker AI. It enforces step, token and time caps, checks quota first, runs your check, flags edits outside the allowed files, and logs every piece.
-- **Keep every worker slot busy.** `bin/queue.ps1` is a work queue: line up any number of pieces, start one loop per worker slot, and each slot takes the next piece the moment its current one ends. Passed pieces wait for your review; a rejected piece goes back in the queue with your note.
-- **Clean up after agents.** Interactive shells own their children through a Windows Job Object, scheduled work runs in invisible, kernel-owned worker trees, and `aiagents reap` clears the toolkit's own strays. Nothing is ever killed by name.
-- **Schedule follow-ups silently.** `aiagents timer` and `aiagents cron` run prompts or commands later, with no console window and no focus change.
+The **AI PowerShell** Start Menu/taskbar shortcut runs `bin/open-aipwsh.pyw`. It creates the working pane and footer together in one Windows Terminal command, with a unique token binding the footer to its shell. The launcher is invisible; the requested Terminal window is visible. You can also choose **AI PowerShell** or **AI PowerShell (Admin)** from Terminal's profile menu, or run `aipwsh` from an interactive terminal. Windows Terminal places elevated tabs in a separate elevated window.
 
-It was built to run many agent sessions on one Windows machine, with orchestrating agents delegating work to cheaper workers, without losing track of what is running or burning a week's quota in an afternoon.
+The shortcut creates one 20% footer pane beneath the working pane. Its separate Terminal profile uses 10-point text while the working pane retains its normal font. The footer opens at the top of the complete current agent and usage list; its wheel, Page Up/Down, Home/End, and right-edge rail navigate that list independently of the command pane. Claude and Codex use the same renderer; unknown executables remain visible by executable name. Running an alias does not create another footer, tab, or window.
 
-## Requirements
+The left column contains agents and their process ancestry; the right column contains quotas at common terminal widths. Narrow windows stack the quota rows below the tree without dropping them. The footer stays compact and scrolls independently of the working pane. Tabs opened by the older experimental `terminal-host.cjs` keep its input and display behavior until those sessions end; the installed AI profiles do not use that host.
 
-| Need | For |
+| Command | Purpose |
 | --- | --- |
-| Windows 10 or 11 | Everything (process ownership uses Win32 Job Objects and CIM) |
-| [PowerShell 7.2+](https://aka.ms/powershell) | The module (7.3+ recommended) |
-| [Python 3](https://www.python.org/downloads/windows/) (python.org installer) | Optional: invisible scheduled workers, the Claude status-line adapter, the live-console injector, the gate shims |
-| [Node.js 18+](https://nodejs.org/) | Optional: the footer viewer and the timestamp relay (`npm ci` installs `node-pty` and `@xterm/headless`) |
-| [Windows Terminal](https://aka.ms/terminal) | Optional: the "AI PowerShell" profiles and footer pane |
-| At least one AI CLI | `claude`, `codex`, `opencode`, or any other; unknown CLIs are still listed |
+| `cj`, `cf` | Launch Codex in the current console using the selected quota home |
+| `cc` | `cc` launches Claude on the primary account |
+| `oc` | OpenCode Go Plus: model menu, then the OpenCode TUI (`oc kimi` / `oc 2` skips the menu); `oc-models`, `oc-usage`; AIs call `bin/oc-run.ps1` (`bin/opencode-launch.ps1`) |
+| `agents` / `agents -Here` | Show the agent snapshot / current tab's work |
+| `usage` | Show available provider quotas |
+| `tabname "work"` | Name this tab and its process group |
+| `aiagents capabilities` | Discover the command interface as JSON |
+| `jobs` | Inspect saved scheduled work |
+| `Stop-AiScheduler` | Cooperatively stop scheduled execution; keep saved jobs |
 
-## Install
+Which AI to use for a job (cc, cf, cj, jimmy, oc), how to call each one headless, and where to check its quota: [docs/AI-ROUTING.md](docs/AI-ROUTING.md). cbo is retired: send pieces to cj, cf, oc or jimmy.
 
-```powershell
-git clone <this repository> $HOME\src\aiagents
-cd $HOME\src\aiagents
-npm ci            # optional: footer viewer and relay
-```
+Codex launchers preserve the working directory and restore the previous `CODEX_HOME` on exit. Both accounts receive the same owner-requested trust/approval bypass flags. Account choice changes credentials and quota, not shell behavior.
 
-Importing the module writes only its own state under `%LOCALAPPDATA%\AIAgents` (set `AIAGENTS_SILENT=1` to skip even that). Your profile, Terminal and Claude settings change only when you run `install.ps1`. Preview it first:
+## Process ownership and silent execution
 
-```powershell
-.\install.ps1 -WhatIf
-.\install.ps1 -NoProfileBlock -SkipStatusLine     # Windows Terminal profiles only
-```
+The interactive shell attaches itself to a Windows Job Object **before loading profiles**. Windows propagates membership to its child processes, independent of AI brand. When that shell exits, Windows ends the descendants in its job. No process-name sweep or background cleanup watcher implements this behavior.
 
-`install.ps1` backs up every file before editing it, only touches profiles and settings it created, leaves an existing Claude status line alone unless you pass `-ReplaceStatusLine`. `.\install.ps1 -Uninstall` removes only what it recorded.
+The footer is an intentional application component: a Node viewport and hidden PowerShell data feed in the same tab, tied to the owning shell's PID and start time. The taskbar launcher gives both panes the same random token. Its own process group contains quota probes. It closes when its owner exits. It is not created by model switches, command execution, or CLI aliases. The working AI profiles request an always visible scrollbar and Windows Terminal's supported maximum of 32,767 scrollback lines.
 
-## Experimental
+Scheduled work has a separate lifetime because the user may need it after closing the interactive tab. `src/hidden.ps1` launches the GUI-subsystem worker entry point, which creates PowerShell with `CREATE_NO_WINDOW`, redirects streams, and owns the complete worker tree through a Windows Job Object. It waits on kernel completion events. It neither polls for windows nor hides existing windows. Worker receipts and output are under `%LOCALAPPDATA%\AIAgents\workers`.
 
-The terminal host and relay are experimental, off by default, and not installed by `install.ps1`.
+Workers use `-NoProfile -NonInteractive`, set `AIAGENTS_SILENT`, and discard inherited terminal/UI identity. Importing the module in a worker cannot initialize the interactive app. Legacy automatic pane hooks are inert.
 
-## Quick start (fresh machine, PowerShell 7)
+`aiagents reap` asks abandoned toolkit panels to exit, stops a scheduler that has no jobs, and stops orphaned agent helpers. An orphaned helper is a tool an agent ran, such as Codex's bundled `rg.exe` or a `node_repl`, whose launcher has exited and whose owning agent is known to be gone. Each one is matched by exact PID and start time. Protected, `keepalive` and `reap-protect` processes are spared, and so is any helper whose owner is unknown. A process stuck exiting (its threads blocked in the kernel, so no one can end it until a reboot) is shown, flagged `UNKILLABLE` in the footer, and listed by reap under `unkillable`; it is never hidden.
 
-```powershell
-Import-Module $HOME\src\aiagents\AIAgents.psd1 -DisableNameChecking
-aiagents capabilities          # every command, its flags and an example, as JSON
-aiagents agents                # every running AI agent, grouped by tab
-aiagents usage                 # quota per account and premium pool
-tabname "api refactor"         # name this tab in the agent list
-aiagents timer 30m -Command "Write-Output 'check the build'"   # silent one-shot job
-aiagents jobs                  # scheduled jobs
-aiagents reap                  # clear the toolkit's own strays
-```
+**Limits of this guarantee:** a Job Object controls process lifetime; it does not rewrite an arbitrary executable's `CreateProcess` calls. A CLI can have its own console-launch bug. Codex 0.160.0 contains relevant upstream Windows fixes. Updating a file or dependency does not replace code already loaded by an open session. A child-only hidden-console test does not prove the entire machine is popup-free.
 
-`Get-Help <command> -Full` and `aiagents capabilities` list every command and flag.
+## Shared display and provider data
 
-Without any configuration, the default logins in `~/.claude` and `~/.codex` are discovered automatically. Add an accounts file (below) when you have more than one login per CLI.
+`src/tab.ps1` owns layout and rendering. `src/agents.ps1` discovers descendants and labels known providers; an unrecognized executable is not excluded from its tab's tree. `src/usage.ps1` supplies a common quota schema.
 
-To load it in every shell, add the `Import-Module` line to your profile, or run `.\install.ps1` without `-NoProfileBlock`.
+`agents` groups processes by their actual tab shell PID. A displayed `tabname` or Claude status-line name is tied to that tab; a fallback directory label such as `Work` only identifies the shell location. Codex thread-list names and terminal tab positions are not used to guess which session a PID owns. For an exact Codex session, check its writer-lock owner and saved conversation (see [architecture](docs/ARCHITECTURE.md#pid-and-session-identity)).
 
-## Configuration
+- Codex quota comes from its local app-server protocol, separately for each account home.
+- Claude quota comes from the payload its status-line API supplies. The Claude adapter records that data for the shared renderer; it is not the shell's UI implementation.
+- Each Claude account needs that silent status-line command in its own `settings.json`. A missing account cache or missing pool in Claude's payload remains `not reported` until that account's session supplies a measurement.
+- Other CLIs receive the same process view. Exact model/quota data requires a supported provider source; missing data must not be invented.
 
-All configuration is data under `%LOCALAPPDATA%\AIAgents\` (or the paths named by environment variables). Nothing personal lives in the code.
+The account rows are labeled `cc`, `codex cj`, and `codex cf`. The `gpt-reserve` and Fable pool rows remain visible when their providers omit a measurement, with a dash and `not reported`. A missing session window also shows a dash. Process ancestry shows independently running workers; in-process subagents require session telemetry from the provider.
 
-### Accounts: `%LOCALAPPDATA%\AIAgents\accounts.json`
+## Message timestamps
 
-One entry per CLI login. Copy [examples/accounts.json](examples/accounts.json) and edit it. Override the path with `$env:AIAGENTS_ACCOUNTS`.
+Every AI message bullet in the conversation gets its first-seen local time right after the bullet, for any AI CLI: `● 01:52:13 Reap and zombie changes are in...` (Claude `●`/`⏺`, Codex `•`). This is a function of the app, not a script or outside tool.
 
-```json
-{
-  "accounts": [
-    { "alias": "work",     "name": "Work",     "command": "claude", "configDir": "~\\.claude-work",
-      "match": ["@example.com"], "workerModel": "sonnet", "fallback": "personal" },
-    { "alias": "personal", "name": "Personal", "command": "codex",  "configDir": "~\\.codex-personal",
-      "workerModel": "gpt-5-codex", "fallback": "opencode" }
-  ]
-}
-```
+How it works: when an interactive AI PowerShell tab starts, `bin/aipwsh-init.ps1` calls `Enable-AiTimestampRelay` (`src/relay.ps1`). That installs one PowerShell command-lookup hook and wraps nothing. When any command resolves to an AI CLI executable (the brand rules in `agents`, including your `rules.json`), whether typed as `claude`/`codex` or reached through an alias such as `cc`, `cb`, `cj`, `cf`, the executable runs inside `bin/terminal-host.cjs --relay`. The host owns the ConPTY, mirrors it into an in-memory terminal, stamps bullet rows in dim gray, and draws the result full height. The CLI sees a terminal 9 columns narrower than the window so a stamp never truncates its text. Arguments pass through exactly (spaces, quotes, empty strings) and the CLI's exit code becomes `$LASTEXITCODE`. When the CLI exits, the real console is restored and the host writes its normal-screen history, stamps included, to Windows Terminal's scrollback. Current Claude Code and Codex draw their conversation on the alternate screen, which is not part of that history: as in a tab without the relay, the conversation leaves the screen when the CLI exits (Claude prints its `--resume` line). Verified 2026-10-14 in a hidden pseudo-console with the real `claude` (a stamped reply, exit 0) and `codex` (typed input reached it, `/exit`, exit 0).
 
-| Field | Meaning |
-| --- | --- |
-| `alias` | The short name you type. For codex accounts, `codex-<alias>` and `<alias>` launch Codex with that login. An alias never shadows an existing command. |
-| `command` | The CLI executable (`claude`, `codex`, `gemini`, ...). Its name decides the provider. |
-| `configDir` | That login's config folder (`%VARS%` and `~` are expanded). Omit it to use the CLI's default. |
-| `envVar` | The variable that selects the folder (defaults: `CLAUDE_CONFIG_DIR`, `CODEX_HOME`). |
-| `name`, `label`, `id` | How the usage table names the account. |
-| `match` | Email fragments or status-line tags that identify a Claude account. |
-| `pools` | Premium pools to keep visible as "not reported" when the provider omits them. |
-| `args` | Extra arguments always passed to the CLI. |
-| `workerModel` | The default model when `piece.ps1 -To <alias>` hands this account a piece. |
-| `fallback` | What `piece.ps1` suggests when this account's quota is used up. |
-| `unsafe` | `true` adds Codex's own `--dangerously-bypass-approvals-and-sandbox` to interactive launches. Default `false`; leave it off unless you understand the risk. |
+The CLI runs directly and unchanged (no host, no stamps) when:
 
-### OpenCode models: `%LOCALAPPDATA%\AIAgents\opencode-models.json`
+- `AIAGENTS_NO_TIMESTAMPS=1` is set (the opt-out), or the CLI is already inside a relay;
+- the context is silent: `AIAGENTS_SILENT`, workers, AI tool shells, redirected stdin/stdout, a non-Windows-Terminal console, or a shell that is not an AI PowerShell tab;
+- the command is in a pipeline or has piped input;
+- the invocation is non-interactive: `-p`/`--print`, `--output-format`, `--version`/`--help`, or a subcommand such as `exec`, `review`, `login`, `mcp`, `update`, `doctor` (the list is `$script:AiRelayDirectTokens` in `src/relay.ps1`);
+- node, `bin/terminal-host.cjs` or its `node_modules` cannot be found.
 
-A table of model aliases for `opencode-pick` and `piece.ps1 -To opencode`. See [examples/opencode-models.json](examples/opencode-models.json). `denyProviders` hides pay-as-you-go providers so a run can never fall back to one. Plan usage needs `OPENCODE_API_KEY` in your environment. Never put the key in a file inside this folder.
+Limits: a shell-launched CLI is relayed only when PowerShell itself starts it (a CLI started by another program, or `cmd /c claude`, is not). While a relayed CLI runs, the host draws the screen and keeps its own history: use the mouse wheel or Shift+PageUp/PageDown (Ctrl+Alt+Home/End jump) to scroll, and note that Windows Terminal's native scrollback and selection do not see the live view (hold Shift to select with the mouse). When the CLI turns on mouse tracking the wheel goes to the CLI instead. A time is the first moment the host saw that text, so a bullet from before a resume shows the resume time. A bullet pasted into a prompt is also stamped.
 
-### Environment variables
+## Admin tabs and moving tabs
 
-| Variable | Effect |
-| --- | --- |
-| `AIAGENTS_ACCOUNTS` | Path of the accounts file |
-| `AIAGENTS_OPENCODE_MODELS` | Path of the OpenCode model table |
-| `AIAGENTS_OPENCODE_DIR` | Folder that holds `opencode.exe`, if it is not on PATH |
-| `AIAGENTS_PYTHONW` | Full path of `pythonw.exe` for invisible workers (otherwise the newest python.org install) |
-| `AIAGENTS_PWSH` | Full path of `pwsh.exe` for background workers |
-| `AIAGENTS_SILENT=1` | Import without registering a tab (for scripts and AI tool shells) |
-| `AIAGENTS_NO_TIMESTAMPS=1` | Turn off the timestamp relay |
-| `AIAGENTS_TRANSCRIPT=1` | Let the experimental terminal host keep on-disk transcripts (off by default; transcripts can capture secrets shown on screen) |
+Admin and normal AI PowerShell tabs sit side by side in one Windows Terminal window, and a tab's colour never depends on focus or selection.
 
-## The piece gate
+- **Normal** tab: the **AI PowerShell** profile, teal `#00A899`, not elevated.
+- **Admin** tab: the **AI PowerShell (Admin)** profile, light red `#E57373`. The profile is `elevate: false` and runs `bin\aipwsh-admin.ps1` in the (non-elevated) tab. That script asks for the tab's footer from the non-elevated side, then starts the elevated shell with Windows `sudo --inline` (the same mechanism as the `PowerShell (Admin)` profile), so the elevated shell lives inside the normal window. If sudo is missing or denied the tab shows one line and exits non-zero.
+
+The footer pane is coloured from the profile that launched the tab (`WT_PROFILE_ID`, looked up in Terminal's `settings.json`), never from elevation, so the tab title stays one colour whichever pane has focus. An unknown profile passes no `--tabColor`, and the footer profile's own colour applies; if `settings.json` cannot be read the shell's elevation decides. The elevated shell cannot be found by command line or `Get-Process` from the non-elevated footer, so `aipwsh-init.ps1` writes `%LOCALAPPDATA%\AIAgents\tabs\token-<token>.json` (PID, CIM start time, elevation) and the footer follows that process by PID plus CIM start time; with no owner after 90 s the footer exits and its pane closes.
+
+Open the Admin profile from the `+` menu, the command palette's **New AI PowerShell (Admin) tab**, or `aitab -Admin`. A window that is itself elevated (shield icon) makes every tab in it admin, and Terminal colours those by profile, so open AI PowerShell in a non-elevated window and use the Admin profile for elevation. Existing tabs and windows are not changed by installation; open a new tab to see the change. Normal tab dragging and moving still need a live acceptance check.
+
+## Install and update
+
+From an existing interactive PowerShell:
 
 ```powershell
-pwsh -NoProfile -File .\bin\piece.ps1 -To opencode -Model coder `
-     -Dir C:\src\myrepo -Files src\slug.py -Check "python -m pytest tests\test_slug.py -q" `
-     -BriefFile C:\src\myrepo\.tmp\slug-brief.md
+.\install.ps1 -NoProfileBlock -SkipStatusLine
 ```
 
-`-To` is `opencode` or an account alias. `-Effort minimal|low|medium|high|xhigh` sets a Codex worker's reasoning effort. Exit codes: 0 passed, 1 check failed (or the worker changed none of `-Files`: result `no-change`), 2 refused (too big, no quota, bad input), 3 stopped at a cap (split the piece), 4 worker error. Continue a failing piece with `-Session <id>`.
+This configures both AI profiles without changing the default profile. `-WhatIf` previews changes. Normal PowerShell remains a normal shell. The existing Claude adapter can be installed separately by omitting `-SkipStatusLine`.
 
-To stop agents from bypassing the gate, two optional guards are included:
+Open a new AI tab to load changed application source. Open AI sessions remain untouched and retain their loaded functions/runtime. Saved scheduler jobs remain on disk during a cooperative scheduler restart.
 
-- `bin/piece_guard.py`: a PreToolUse hook for Claude Code or Codex that blocks direct `codex exec`, `claude -p` and `opencode run`, and subagent briefs without a `Files:` and a `Done when:` line.
-- `shims/`: put this folder first on PATH and a headless CLI run started by an AI (but not by you in a terminal) is refused unless it came through the gate.
+## Timed Codex continuation
 
-Both are guard rails for cooperative agents, not a security boundary.
-
-## The work queue
-
-A slot should never wait for the orchestrator to hand it the next piece. Line the pieces up first, then start one loop per slot:
+For a live Codex console, the app can deliver a prompt and a separate submit key to its exact PID without changing focus:
 
 ```powershell
-$q = 'C:\src\myrepo\.tmp\queue'
-pwsh -NoProfile -File .\bin\queue.ps1 add -Queue $q -Id slug-1 -To opencode -Model coder `
-     -Dir C:\src\myrepo -Files src\slug.py -Check "python -m pytest tests\test_slug.py -q" `
-     -BriefFile C:\src\myrepo\.tmp\slug-brief.md -Lock myrepo -Escalate opencode:coder-large
-pwsh -NoProfile -File .\bin\queue.ps1 import -Queue $q -From pieces.jsonl   # one JSON object per line, same field names
-
-pwsh -NoProfile -File .\bin\queue.ps1 work -Queue $q -Slot a -Wait          # one of these per slot
-pwsh -NoProfile -File .\bin\queue.ps1 status -Queue $q
-pwsh -NoProfile -File .\bin\queue.ps1 events -Queue $q -Follow              # one JSON line per start, pass, fail
-pwsh -NoProfile -File .\bin\queue.ps1 review -Queue $q
-pwsh -NoProfile -File .\bin\queue.ps1 accept -Queue $q -Id slug-1
-pwsh -NoProfile -File .\bin\queue.ps1 reject -Queue $q -Id slug-1 -Note "passes, but empty input is wrong"
+aiagents cron '*/5 * * * *' -Codex 'Continue the task. Remove this job when done.' -pid <codex-pid> -submit auto -sessionid '<session-uuid>' -codexhome '<codex-home>' -name 'task-keepalive'
+aiagents jobs -json
+aiagents log <job-id>
+aiagents remove <job-id>
 ```
 
-- A slot takes the next piece only when its current one has ended. The number of slots is whatever you start, on any machine that can reach the queue folder.
-- A piece goes through the gate (`-To`, `-Dir`, `-Files`, `-Check`, `-BriefFile`), or is a plain command (`-Run`, exit 0 = pass).
-- `-After a,b` waits for other pieces. `-Lock name` keeps two pieces off the same working tree. `-Tag name` limits a piece to slots started with `-Tags name`. `-Priority` (lower first) orders the rest.
-- A failed check is retried, on the next `-Escalate` step if there is one, up to `-MaxAttempts`; then the piece is `failed`. A stop at a cap fails at once: split the piece. A piece the gate refuses for quota moves to the next step or is `held` until you `release` it.
-- `-OnPass` runs a command after a pass, for example a commit. If it fails, the attempt fails.
-- A pass is not the end: the piece waits in `done` until you `accept` it. `reject -Note` puts it back in the queue and adds your note to the brief of the next attempt.
-- The queue folder holds commands that the slots run. Keep it writable only by you, as you would a scripts folder.
-- `status` says `QUEUE EMPTY`, `NOTHING READY` or `IDLE SLOT` when a slot has nothing it can take, and why each waiting piece waits. `stop -Slot a` ends a loop after its current piece; nothing is killed.
+`-submit auto` verifies that the PID owns the exact session writer lock, then reads the latest task state: Enter when idle, Tab to queue while working. Explicit `-submit enter` and `-submit tab` are also available. The job records the target's process creation time and refuses to write if Windows reuses its PID. The injector and its JSON log are part of this application (`bin/console-inject.py`); the scheduler launches it silently. Identify the intended Codex console before scheduling. Verify delivery in the same conversation; a successful console write alone is not proof that Codex accepted the prompt.
 
-## Scheduled work
+To send a scheduled follow-up to a **saved Codex CLI session** after its writer closes, use an exact session UUID:
 
 ```powershell
-aiagents timer 1h -Claude "Summarise yesterday's failing tests in notes.md"
-aiagents cron "0 9 * * 1-5" -Codex "Run the test suite and report" -name morning-tests
-aiagents jobs ; aiagents log <id> ; aiagents remove <id>
+aiagents cron '*/5 * * * *' -Codex 'Continue the task. Remove this job after verified completion.' -resume '<session-uuid>' -codexhome '<codex-home>' -name 'task-keepalive'
+aiagents jobs -json
+aiagents log <job-id>
+aiagents remove <job-id>
 ```
 
-Jobs run in a hidden PowerShell under a kernel-owned job tree; their output is under `%LOCALAPPDATA%\AIAgents\workers`. Headless Claude and Codex jobs keep their normal permission prompts and sandbox, which usually means they can only read. Add `-unsafe` to a job only when it must edit files without approval. The scheduler refuses to run jobs from an elevated shell, and only runs job files owned by you.
+The resume form submits through `codex exec resume`. The target home must contain that session, and Codex refuses a second writer while it is active. Remove either cron when the task is fully verified. `aiagents capabilities` documents both forms for AI callers. AIs with their own suitable scheduler can use it.
 
-`-full` runs the job in a visible Terminal tab instead.
+See [architecture](docs/ARCHITECTURE.md) and [verification](docs/VERIFICATION.md) before claiming a behavior is verified.
 
-A job can also deliver a follow-up into a live Codex console you own (`-pid <codex PID> -submit auto -sessionid <uuid> -codexhome <path>`). The target is pinned by PID and creation time and checked again just before writing. Verify the target before scheduling.
+---
 
-## Windows Terminal app ("AI PowerShell")
+## AI PowerShell desktop app (new version — supersedes the WT skin)
 
-`install.ps1` adds "AI PowerShell" and "AI PowerShell (Admin)" Terminal profiles. Each tab gets a compact footer pane showing agents and quota. The Admin profile uses Windows `sudo` inline. Note that an elevated tab runs this toolkit's scripts from your user-writable install folder; install it somewhere only you can write to if you use the Admin profile.
+The standalone **AI PowerShell desktop application** (Tauri 2) lives in a separate repository (path of your choice, called `<app folder>` below). It is the new-version GUI and **supersedes the old
+Windows Terminal skin** (the `open-aipwsh.pyw` launcher + the "AI PowerShell"
+Windows Terminal profiles + `bin/footer-view.cjs`). The skin still works and is
+left in place, but new work goes to the desktop app.
 
-## Tests
-
-```powershell
-Install-Module Pester -MinimumVersion 5.0 -Scope CurrentUser
-Invoke-Pester .\tests                  # Pester 5
-node --test tests\*.test.cjs           # after npm ci
-```
-
-Integration tests (`tests\*.integration.*`) start real hidden processes and need Python, Node or Codex installed. They clean up after themselves.
-
-## Troubleshooting
-
-- **pwsh not found:** set `AIAGENTS_PWSH` to the full path of `pwsh.exe`.
-- **pythonw not found:** install Python from python.org or set `AIAGENTS_PYTHONW` to the full path of `pythonw.exe`.
-- **No AI PowerShell profile in Terminal:** pass `-TerminalSettingsPath` to `install.ps1` with the path to your Terminal settings file.
-- **Scheduled job did not run:** check `%LOCALAPPDATA%\AIAgents\scheduler.log` and `jobs\logs`. Jobs never run from an elevated shell.
-- **State location and reset:** state lives under `%LOCALAPPDATA%\AIAgents`; use `aiagents clean` to clear state and `install.ps1 -Uninstall` to remove installation changes.
-
-
-## Aliases
-
-| Alias | Command and purpose |
-| --- | --- |
-| `agents` | `Show-AiAgent`: list running agents. |
-| `agentsw` | `Watch-AiAgent`: watch running agents. |
-| `tabname` | `Set-AiTabName`: name the current tab. |
-| `aitab` | `Start-AiTab`: open an AI tab. |
-| `aipanel` | `Start-AiPanelHere`: open an AI panel here. |
-| `panels` | `Start-AiPanelEverywhere`: open panels in all tabs. |
-| `usage` | `Show-AiUsage`: show account quota. |
-| `aitimer` | `New-AiTimer`: schedule a one-shot task. |
-| `aicron` | `New-AiCron`: schedule recurring work. |
-| `jobs` | `Show-AiJob`: list scheduled jobs. |
-| `scheduler` | `Show-AiJob`: list scheduled jobs. |
-| `aiagents` | `Invoke-AIAgents`: access module commands. |
-| `aipwsh` | `Start-AiShell`: start AI PowerShell. |
-| `watch` | `Watch-AiCommand`: watch a command. |
-| `top` | `Show-AiTop`: show top agent activity. |
-| `tabs` | `Show-AiTab`: show terminal tabs. |
-| `remind` | `Add-AiReminder`: schedule a reminder. |
-| `notes` | `Get-AiNote`: get notes. |
-
-These short names can clash with other modules; the full command names always work.
-## Documentation
-
-- [docs/ROUTING.md](docs/ROUTING.md): choosing a model and worker per job, quota-aware fallback, briefing workers
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): source map and process-ownership invariants
-- [SECURITY.md](SECURITY.md): reporting vulnerabilities and the trust model
-- [CONTRIBUTING.md](CONTRIBUTING.md)
-
-## License
-
-MIT. See [LICENSE](LICENSE).
+- The desktop app **reuses this toolkit**: it runs `bin/aipwsh-init.ps1 -NoPanel`
+  (and `bin/aipwsh-admin.ps1` for Admin tabs) and streams `bin/footer-feed.ps1`.
+- Run it: `cd <app folder>\app && npx tauri dev`, or the built binary.
+- Its canonical spec + docs: `…\AIPowerShell\APP-SPEC.md`, `README.md`, paired `brain-graph/`.

@@ -1,29 +1,5 @@
 # Shared background launcher. The outer broker is a GUI executable, so Windows
 # cannot hand it a visible console. Its children use CREATE_NO_WINDOW.
-# The GUI-subsystem Python used for every invisible launch. Resolution order:
-#   1. $env:AIAGENTS_PYTHONW (full path to pythonw.exe)
-#   2. the newest per-user or all-users python.org install (%LOCALAPPDATA%\Programs\Python\Python3*,
-#      %ProgramFiles%\Python3*)
-#   3. pythonw.exe on PATH, only when it is not inside the current directory
-# The path must exist and end in pythonw.exe.
-function Get-AiPythonw {
-    [CmdletBinding()] param()
-    $cands = [System.Collections.Generic.List[string]]::new()
-    if ($env:AIAGENTS_PYTHONW) { $cands.Add($env:AIAGENTS_PYTHONW) }
-    foreach ($base in @((Join-Path $env:LOCALAPPDATA 'Programs\Python'), $env:ProgramFiles) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }) {
-        Get-ChildItem -LiteralPath $base -Directory -Filter 'Python3*' -ErrorAction SilentlyContinue |
-            Sort-Object { [int](($_.Name -replace '\D', '') + '0') } -Descending |
-            ForEach-Object { $cands.Add((Join-Path $_.FullName 'pythonw.exe')) }
-    }
-    $onPath = Get-Command pythonw.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($onPath -and -not $onPath.Source.StartsWith((Get-Location).ProviderPath + '\', [StringComparison]::OrdinalIgnoreCase)) { $cands.Add($onPath.Source) }
-    foreach ($c in $cands) {
-        if ($c -and $c -match '\\pythonw\.exe$' -and (Test-Path -LiteralPath $c -PathType Leaf)) { return [IO.Path]::GetFullPath($c) }
-    }
-    throw 'AIAgents: pythonw.exe not found (install Python 3 from python.org, or set AIAGENTS_PYTHONW).'
-}
-
-# Resolve the pwsh.exe that background workers run.
 function Get-AiPwsh {
     [CmdletBinding()] param()
     if ($env:AIAGENTS_PWSH -and (Test-Path -LiteralPath $env:AIAGENTS_PWSH -PathType Leaf)) { return $env:AIAGENTS_PWSH }
@@ -49,7 +25,12 @@ function _ai-worker-args {
 function Start-AiHiddenWorker {
     [CmdletBinding()]
     param([Parameter(Mandatory)][string]$Command, [string]$WorkingDirectory = $env:LOCALAPPDATA)
-    $pythonw = Get-AiPythonw
+    $pythonw = Join-Path $env:LOCALAPPDATA 'Programs\Python\Python312\pythonw.exe'
+    if (-not (Test-Path -LiteralPath $pythonw)) {
+        $candidate = Get-Command pythonw.exe -CommandType Application -ErrorAction SilentlyContinue
+        if ($candidate) { $pythonw = $candidate.Source }
+    }
+    if (-not (Test-Path -LiteralPath $pythonw)) { throw 'AIAgents: pythonw.exe is required for invisible background workers.' }
     $pwsh = Get-AiPwsh
     $broker = Join-Path (Split-Path -Parent $PSScriptRoot) 'bin\hidden-worker.pyw'
     $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))

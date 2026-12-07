@@ -69,21 +69,14 @@ const shellArgs=smoke?['-NoProfile','-NonInteractive','-Command',"Write-Output '
 const child=relay?pty.spawn(relaySpec[0],relaySpec.slice(1),{name:'xterm-256color',cols:termWidth(),rows:geometry.shell,cwd:process.cwd(),env,useConpty:true,useConptyDll:true,conptyInheritCursor:false}):pty.spawn(pwsh,shellArgs,{name:'xterm-256color',cols:termWidth(),rows:geometry.shell,cwd:process.cwd(),env,useConpty:true,useConptyDll:true,conptyInheritCursor:false});
 const identity=path.join(state,`${process.pid}.json`);
 fs.writeFileSync(identity,JSON.stringify({HostPid:process.pid,ShellPid:child.pid,Started:new Date().toISOString()}));
-// The display is a viewport, not a retention limit: scrolled-off rows are kept.
-// Raw transcripts can capture secrets, so the on-disk copies (.vtlog, .history,
-// .history.idx) are opt-in with AIAGENTS_TRANSCRIPT=1; otherwise history lives
-// in memory only and is gone when the host exits.
-const keepTranscript=process.env.AIAGENTS_TRANSCRIPT==='1';
-const transcript=keepTranscript?fs.createWriteStream(path.join(state,`${process.pid}.vtlog`),{flags:'a'}):null;
-const history=keepTranscript?new TerminalHistory(path.join(state,`${process.pid}.history`)):{
- rows:[],count:0,queue:Promise.resolve(),
- append(rows){for(const r of rows)this.rows.push(r);this.count=this.rows.length;return this.queue;},
- async page(start,amount){start=Math.max(0,Math.min(start,this.count));return this.rows.slice(start,start+Math.max(0,amount));}
-};
+// Preserve the complete terminal stream on disk; the display is a viewport,
+// not a retention limit. Nothing is silently discarded when output scrolls.
+const transcript=fs.createWriteStream(path.join(state,`${process.pid}.vtlog`),{flags:'a'});
+const history=new TerminalHistory(path.join(state,`${process.pid}.history`));
 let outputQueue=Promise.resolve(),historyStart=null,historyRows=[],historyRequest=0,outputEnded=false;
 const feed=smoke||relay?null:spawn(pwsh,['-NoProfile','-NonInteractive','-File',path.join(__dirname,'footer-feed.ps1'),'-TabPid',String(child.pid)],{windowsHide:true,stdio:['pipe','pipe','pipe'],env:{...env,AIAGENTS_SILENT:'1'}});
 const errors=fs.createWriteStream(path.join(state,`${process.pid}.stderr.log`),{flags:'a'});
-for(const stream of [transcript,errors].filter(Boolean))stream.on('error',e=>{
+for(const stream of [transcript,errors])stream.on('error',e=>{
  process.stderr.write(`AI PowerShell cannot preserve terminal output: ${e.message}\n`);
  try{child.kill();}catch{}process.exit(1);
 });
@@ -143,7 +136,7 @@ child.onData(data=>{
  if(smoke)output+=data;
  child.pause();
  outputQueue=outputQueue.then(async()=>{
-  if(transcript && !transcript.write(data))await new Promise(r=>transcript.once('drain',r));
+  if(!transcript.write(data))await new Promise(r=>transcript.once('drain',r));
   // A chunk can scroll no more lines than its character count. Reserve only
   // that chunk's possible history, archive it, then release it from memory.
   term.options.scrollback=data.length+term.rows;
@@ -240,7 +233,7 @@ function cleanup(){
  if(inputFlush)clearTimeout(inputFlush);
  if(feed){feed.stdin.end();feed.kill();}
  try{child.kill();}catch{}
- transcript?.end();errors.end();try{fs.unlinkSync(identity);}catch{}
+ transcript.end();errors.end();try{fs.unlinkSync(identity);}catch{}
  if(!smoke){process.stdin.setRawMode(false);process.stdin.pause();process.stdout.write('\x1b[?1004l\x1b[?2004l\x1b[?1l\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?7h\x1b[?1049l\x1b[?25h\x1b[0m');}
  term.dispose();
 }
@@ -268,7 +261,7 @@ child.onExit(async({exitCode})=>{
  }
  // node-pty's ConPTY reader thread can remain referenced after its EOF. Close
  // the native PTY first, flush our files, then end this host's own runtime.
- Promise.all([transcript,errors].filter(Boolean).map(s=>s.writableFinished?Promise.resolve():new Promise(r=>s.once('finish',r)))).then(()=>{
+ Promise.all([transcript,errors].map(s=>s.writableFinished?Promise.resolve():new Promise(r=>s.once('finish',r)))).then(()=>{
   if(smoke)process.stdout.write(JSON.stringify({exitCode,output,pid:child.pid})+'\n',()=>process.exit(exitCode));
   else process.exit(exitCode);
  });

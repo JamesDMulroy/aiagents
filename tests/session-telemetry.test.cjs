@@ -3,7 +3,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path');
 const {SessionTelemetry}=require('../src/session-telemetry.cjs');
 test('incremental transcript handles CRLF, UTF-8 and partial trailing records',async()=>{
- fs.mkdirSync(path.join(__dirname,'..','.tmp'),{recursive:true});const dir=fs.mkdtempSync(path.join(__dirname,'..','.tmp','telemetry-'));
+ const dir=fs.mkdtempSync(path.join(__dirname,'..','.tmp','telemetry-'));
  try{
   const file=path.join(dir,'rollout.jsonl'),reader=new SessionTelemetry();
   const one=JSON.stringify({type:'turn_context',payload:{model:'model-日本'}})+'\r\n';

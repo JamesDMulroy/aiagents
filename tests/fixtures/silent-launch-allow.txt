@@ -1,0 +1,5 @@
+# Accepted hits for the silent launch scan in path|letter|statement form.
+# Every entry has a reason after the first ` # ` marker on the same line.
+bin/check-command.ps1|a|if ($normalized -in @('start-process', 'saps', 'start', 'invoke-item', 'ii')) { # a list of command names the checker refuses, not a launch
+src/tab.ps1|d|$process = [Diagnostics.Process]::Start($psi) # inline sudo must share this console; CreateNoWindow would detach it
+bin/watch-loop.ps1|a|$cleanupProcess = Start-Process @cleanupStart # the splat sets WindowStyle Hidden and redirects both output streams; the scan cannot follow a splat

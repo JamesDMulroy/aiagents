@@ -20,6 +20,8 @@
 # refresh off asynchronously when it goes stale.
 # ============================================================================
 
+. (Join-Path $PSScriptRoot 'usage-opencode.ps1')
+
 $script:AiUsageFile = Join-Path $env:LOCALAPPDATA 'AIAgents\usage.json'
 # Only the codex rows are subject to this TTL: each refresh starts one
 # app-server per account, and each of those calls chatgpt.com
@@ -32,6 +34,26 @@ $script:AiUsageTtlSec = 60
 # account's last good numbers, with their real age, for at most this long.
 $script:AiUsageKeepSec = 6 * 3600
 $script:AiUsageAsync = $null
+
+function _ai-claude-label-map {
+    $raw = Get-AiSetting -Name 'claudeAccountLabels' -Default $null
+    $map = @{}
+    if ($raw -is [System.Collections.IDictionary]) {
+        foreach ($k in $raw.Keys) { $map["$k"] = "$($raw[$k])" }
+    } elseif ($raw -is [psobject] -and $raw -isnot [string] -and $raw -isnot [System.ValueType]) {
+        foreach ($p in $raw.PSObject.Properties) { $map[$p.Name] = "$($p.Value)" }
+    }
+    return $map
+}
+
+function _ai-claude-display-label {
+    param([string]$Label)
+    $map = _ai-claude-label-map
+    if ($Label -match '^claude\s+(.+)$' -and $map.ContainsKey($Matches[1])) {
+        return "claude $($map[$Matches[1]])"
+    }
+    return $Label
+}
 
 # Subscriptions the user always wants visible, even when no session is open and
 # there is no fresh data - so an idle account still shows as a line. Seeded with
@@ -203,17 +225,7 @@ function _ai-codex-rpc {
                     if ($diagnostic) {
                         $dir = Join-Path $env:LOCALAPPDATA 'AIAgents'
                         [IO.Directory]::CreateDirectory($dir) | Out-Null
-                        $probeLog = Join-Path $dir 'codex-probe.log'
-                        # Cap the log: over 256 KB, keep only its last 64 KB before appending.
-                        try {
-                            $fi = [IO.FileInfo]::new($probeLog)
-                            if ($fi.Exists -and $fi.Length -gt 256KB) {
-                                $fs = [IO.File]::Open($probeLog, 'Open', 'Read', 'ReadWrite')
-                                try { $tail = [byte[]]::new(64KB); $null = $fs.Seek(-64KB, 'End'); $n = $fs.Read($tail, 0, $tail.Length) } finally { $fs.Dispose() }
-                                [IO.File]::WriteAllBytes($probeLog, [byte[]]$tail[0..($n - 1)])
-                            }
-                        } catch { }
-                        Add-Content -LiteralPath $probeLog -Value $diagnostic
+                        Add-Content -LiteralPath (Join-Path $dir 'codex-probe.log') -Value $diagnostic
                     }
                 }
             } finally { $proc.Dispose() }
@@ -341,7 +353,7 @@ function Get-ClaudeUsage {
         $d = $w.D
         $acct = $w.Acct
         $known = $accounts | Where-Object { $_.Kind -eq 'claude' -and $_.Id -eq $acct } | Select-Object -First 1
-        $label = if ($known) { $known.Provider } elseif ($acct -and $acct -ne 'default') { "claude $acct" } else { 'claude' }
+        $label = if ($known) { _ai-claude-display-label $known.Provider } elseif ($acct -and $acct -ne 'default') { _ai-claude-display-label "claude $acct" } else { 'claude' }
         # Surface EVERY pool Claude reports, not just the three we knew about:
         # five_hour/seven_day are the account's own session/weekly; anything else
         # (spend_limit, or a per-model pool such as fable) becomes its own pool,
@@ -450,6 +462,9 @@ function Update-AiUsageCache {
             $rows    += $lim
             $threads += @(ConvertFrom-CodexThreads -Result $res['threads'] -Label $h.Label)
             if ($res.ContainsKey('threads.error')) { $notes.Add("$($h.Label): thread/list: $($res['threads.error'])") }
+        }
+        if (Get-Command Get-AiOpenCodeUsage -ErrorAction SilentlyContinue) {
+            try { $rows += @(Get-AiOpenCodeUsage) } catch { }
         }
         try {
             $tp = "$($script:AiThreadFile).$PID.tmp"
@@ -706,28 +721,28 @@ function Show-AiUsage {
     Write-Host ('  {0,-14}{1,-9}{2}' -f 'usage', 'session', 'weekly') -ForegroundColor DarkGray
     foreach ($s in $grid.Subscriptions) {
         $prov = Get-AiAccountDisplay -Provider $s.Provider -Accounts $accounts
-        Write-Host ('  {0,-14}' -f (_ai-clean $prov)) -ForegroundColor $(if ($s.Active) { 'White' } else { 'DarkGray' }) -NoNewline
+        Write-Host ('  {0,-14}' -f $prov) -ForegroundColor $(if ($s.Active) { 'White' } else { 'DarkGray' }) -NoNewline
         if ($s.NoData) { Write-Host 'no data yet - run it once' -ForegroundColor DarkGray; continue }
         foreach ($pair in @(@{ p = $s.SessionPct; l = $s.SessionLeft }, @{ p = $s.WeeklyPct; l = $s.WeeklyLeft })) {
             if ($null -eq $pair.p) { Write-Host ('{0,4} ' -f '-') -ForegroundColor DarkGray -NoNewline }
-            else { Write-Host ('{0,3}%' -f (_ai-clean $pair.p)) -ForegroundColor (_ai-pctcol $pair.p) -NoNewline }
-            Write-Host (' {0,-4}' -f (_ai-clean $pair.l)) -ForegroundColor DarkGray -NoNewline
+            else { Write-Host ('{0,3}%' -f $pair.p) -ForegroundColor (_ai-pctcol $pair.p) -NoNewline }
+            Write-Host (' {0,-4}' -f $pair.l) -ForegroundColor DarkGray -NoNewline
         }
         if ($s.NoReader) { Write-Host '  no usage reader' -ForegroundColor DarkGray -NoNewline }
         elseif (-not $s.Active) { Write-Host '  idle' -ForegroundColor DarkGray -NoNewline }
         Write-Host ''
         foreach ($p in $s.Pools) {
-            Write-Host ('    {0,-12}' -f (_ai-clean $p.Name)) -ForegroundColor DarkCyan -NoNewline
-            Write-Host $(if ($null -eq $p.Pct) { '   -' } else { ('{0,3}%' -f (_ai-clean $p.Pct)) }) -ForegroundColor (_ai-pctcol $p.Pct) -NoNewline
-            Write-Host ('  {0}' -f $(if ($p.Left) { "($(_ai-clean $p.Left))" } else { '' })) -ForegroundColor DarkGray -NoNewline
-            if ($p.Note) { Write-Host ("  $(_ai-clean $p.Note)") -ForegroundColor DarkGreen -NoNewline }
+            Write-Host ('    {0,-12}' -f $p.Name) -ForegroundColor DarkCyan -NoNewline
+            Write-Host $(if ($null -eq $p.Pct) { '   -' } else { ('{0,3}%' -f $p.Pct) }) -ForegroundColor (_ai-pctcol $p.Pct) -NoNewline
+            Write-Host ('  {0}' -f $(if ($p.Left) { "($($p.Left))" } else { '' })) -ForegroundColor DarkGray -NoNewline
+            if ($p.Note) { Write-Host ("  $($p.Note)") -ForegroundColor DarkGreen -NoNewline }
             Write-Host ''
         }
     }
     # one line per provider the last probe could not read (see Update-AiUsageCache)
     try {
         if (Test-Path -LiteralPath $script:AiUsageFile) {
-            foreach ($n in @((Get-Content -LiteralPath $script:AiUsageFile -Raw | ConvertFrom-Json).Notes)) { if ($n) { Write-Host "  $(_ai-clean $n)" -ForegroundColor DarkGray } }
+            foreach ($n in @((Get-Content -LiteralPath $script:AiUsageFile -Raw | ConvertFrom-Json).Notes)) { if ($n) { Write-Host "  $n" -ForegroundColor DarkGray } }
         }
     } catch { }
     Write-Host ''

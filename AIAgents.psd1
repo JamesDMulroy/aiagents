@@ -2,9 +2,9 @@
     RootModule        = 'AIAgents.psm1'
     ModuleVersion     = '0.2.0'
     GUID              = 'b2f0c6de-6a4f-4a2e-9d1f-2a7c5f0e91a4'
-    Author            = 'James Mulroy'
-    Description       = 'Run many AI coding agents of any brand as one team: see every agent, track quota, gate oversized work and clean up after agents.'
-    PowerShellVersion = '7.2'
+    Author            = 'AIAgents contributors'
+    Description       = 'Cross-brand visibility for AI agent processes: who launched what, from which tab, and how much quota each provider has left.'
+    PowerShellVersion = '7.0'
 
     FunctionsToExport = @(
         'Get-AiAgent', 'Show-AiAgent', 'Watch-AiAgent', 'Stop-AiAgent', 'Get-AiAgentSnapshot'
@@ -29,8 +29,7 @@
     PrivateData = @{
         PSData = @{
             Tags       = @('ai', 'agents', 'claude', 'codex', 'observability', 'powershell')
-            ProjectUri = 'https://github.com/JamesDMulroy/aiagents'
-            LicenseUri = 'https://github.com/JamesDMulroy/aiagents/blob/main/LICENSE'
+            ProjectUri = ''
         }
     }
 }

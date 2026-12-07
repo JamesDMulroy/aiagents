@@ -16,17 +16,55 @@ if ($brief -match 'Reviewer note') { exit 0 }
 if ($brief -match "rc-for-$Model=(\d)") { exit [int]$Matches[1] }
 exit 0
 '@ | Set-Content -LiteralPath $script:FakeGate
+    # The child queue.ps1 must not read the real %LOCALAPPDATA%\AIAgents\routing.json: that re-routes the fake
+    # workers to real ones and its qc.to would start real reviewers. Give it a private table with empty ladders
+    # (each piece keeps its own To/Model) and no QC reviewer.
+    $script:LocalAppData = Join-Path $script:Root 'localappdata'
+    New-Item -ItemType Directory -Force -Path (Join-Path $script:LocalAppData 'AIAgents') | Out-Null
+    $routing = [ordered]@{
+        workers = [ordered]@{ w = 'w'; w2 = 'w2' }
+        levels = [ordered]@{
+            '1' = [ordered]@{ what = 'docs'; effort = 'low'; ladder = @() }
+            '2' = [ordered]@{ what = 'logic'; effort = 'medium'; ladder = @() }
+            '3' = [ordered]@{ what = 'fix'; effort = 'medium'; ladder = @() }
+        }
+        level1Files = '\.(md|txt|html?|css|json|ya?ml|svg)$'
+        noSecurityWork = @()
+        securityNames = '(?i)(auth|login|passw|secret|token|credential|crypt|session|oauth|csrf|captcha|privacy|\.env|\.keys)'
+        qc = [ordered]@{ to = @(); model = ''; effort = 'low'; rules = @() }
+    }
+    $routing | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $script:LocalAppData 'AIAgents\routing.json') -Encoding utf8NoBOM
     function New-Q { $q = Join-Path $script:Root ([guid]::NewGuid().ToString('n')); New-Item -ItemType Directory -Force $q | Out-Null; $q }
     function Invoke-Q([string]$Q, [string[]]$QArgs) {
-        $out = & $script:Pwsh -NoProfile -NonInteractive -File $script:Tool @QArgs -Queue $Q -Gate $script:FakeGate 2>&1
-        [pscustomobject]@{ Code = $LASTEXITCODE; Text = ($out | Out-String) }
+        # every piece needs a list item; tests that do not care about it get a fixed one
+        if ($QArgs[0] -eq 'add' -and $QArgs -notcontains '-ItemId') { $QArgs += @('-ItemId', 'T1') }
+        $saved = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $script:LocalAppData
+            $out = & $script:Pwsh -NoProfile -NonInteractive -File $script:Tool @QArgs -Queue $Q -Gate $script:FakeGate 2>&1
+            $code = $LASTEXITCODE
+        } finally { $env:LOCALAPPDATA = $saved }
+        [pscustomobject]@{ Code = $code; Text = ($out | Out-String) }
     }
     function Get-State([string]$Q, [string]$Id) { (Get-ChildItem $Q -Recurse -Filter "$Id.json" | Where-Object { $_.Directory.Name -notin 'slots' }).Directory.Name }
     function Get-Events([string]$Q) { Get-Content (Join-Path $Q 'events.jsonl') | ForEach-Object { $_ | ConvertFrom-Json } }
+    $null = . $script:Tool -Command status -Queue $script:Root
 }
 AfterAll { Remove-Item -LiteralPath $script:Root -Recurse -Force -ErrorAction SilentlyContinue }
 
 Describe 'queue.ps1' {
+    It 'Write-SlotFile writes text and returns true' {
+        $path = Join-Path $script:Root 'slot-new.json'
+        Write-SlotFile $path '{"state":"idle"}' | Should -BeTrue
+        Get-Content -Raw $path | Should -Be '{"state":"idle"}'
+    }
+    It 'Write-SlotFile returns false for a locked file and succeeds after release' {
+        $path = Join-Path $script:Root 'slot-locked.json'
+        $handle = [IO.File]::Open($path, 'Create', 'ReadWrite', 'None')
+        try { { Write-SlotFile $path 'new' } | Should -Not -Throw; Write-SlotFile $path 'new' | Should -BeFalse } finally { $handle.Dispose() }
+        Write-SlotFile $path 'new' | Should -BeTrue
+        Get-Content -Raw $path | Should -Be 'new'
+    }
     It 'runs every ready piece in one slot loop, in priority then arrival order' {
         $q = New-Q
         Invoke-Q $q @('add', '-Id', 'late', '-Run', 'exit 0', '-Dir', $q) | Out-Null
@@ -75,10 +113,10 @@ Describe 'queue.ps1' {
     It 'steps through Escalate after a failed check' {
         $q = New-Q
         'rc-for-small=1' | Set-Content (Join-Path $q 'brief.md')
-        Invoke-Q $q @('add', '-Id', 'p', '-To', 'w', '-Model', 'small', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', (Join-Path $q 'brief.md'), '-Escalate', 'w2:big') | Out-Null
+        Invoke-Q $q @('add', '-Id', 'p', '-To', 'w', '-Model', 'small', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', (Join-Path $q 'brief.md'), '-Escalate', 'w2:big', '-MaxAttempts', '4') | Out-Null
         Invoke-Q $q @('work', '-Slot', 's') | Out-Null
         Get-State $q 'p' | Should -Be 'done'
-        Get-Content (Join-Path $q 'gate-calls.txt') | Should -Be @('w small', 'w2 big')
+        Get-Content (Join-Path $q 'gate-calls.txt') | Should -Be @('w small', 'w small', 'w2 big')
     }
     It 'holds a refused piece (gate exit 2) and fails one stopped at a cap (exit 3) without a retry' {
         $q = New-Q
@@ -98,9 +136,25 @@ Describe 'queue.ps1' {
         Invoke-Q $q @('work', '-Slot', 's') | Out-Null
         Get-State $q 'a' | Should -Be 'failed'
     }
+    It 'accepts a passed planner piece with no review when it was added with -AutoAccept, after OnPass; any other piece waits for review' {
+        $q = New-Q
+        Invoke-Q $q @('add', '-Id', 'PLAN-a', '-Run', 'exit 0', '-Dir', $q, '-AutoAccept', '-OnPass', "Set-Content '$q\onpass.txt' ran") | Out-Null
+        Invoke-Q $q @('add', '-Id', 'PLAN-b', '-Run', 'exit 0', '-Dir', $q, '-AutoAccept', '-OnPass', 'exit 7', '-MaxAttempts', '1') | Out-Null
+        Invoke-Q $q @('add', '-Id', 'c', '-Run', 'exit 0', '-Dir', $q) | Out-Null
+        Invoke-Q $q @('add', '-Id', 'd', '-Run', 'exit 0', '-Dir', $q, '-AutoAccept', '-OnPass', 'exit 0') | Out-Null
+        Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+        Get-State $q 'PLAN-a' | Should -Be 'accepted'
+        Test-Path "$q\onpass.txt" | Should -BeTrue
+        Get-State $q 'PLAN-b' | Should -Be 'failed'
+        Get-State $q 'c' | Should -Be 'done'
+        Get-State $q 'd' | Should -Be 'done'
+        (Get-Events $q | Where-Object { $_.event -eq 'accepted' -and $_.auto }).id | Should -Be 'PLAN-a'
+    }
     It 'puts a rejected piece back in the queue with the reviewer note in its brief' {
         $q = New-Q
         'do the thing' | Set-Content (Join-Path $q 'brief.md')
+        # the fake gate writes no code; the listed file stands in for the worker's change (full QC evidence needs it)
+        'print(1)' | Set-Content (Join-Path $q 'a.py')
         Invoke-Q $q @('add', '-Id', 'p', '-To', 'w', '-Model', 'm', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', (Join-Path $q 'brief.md')) | Out-Null
         Invoke-Q $q @('work', '-Slot', 's') | Out-Null
         (Invoke-Q $q @('review')).Text | Should -Match '^p\s'
@@ -109,12 +163,200 @@ Describe 'queue.ps1' {
         Get-State $q 'p' | Should -Be 'pending'
         Invoke-Q $q @('work', '-Slot', 's') | Out-Null
         Get-Content -Raw (Join-Path $q 'briefs\p.1.md') | Should -Match 'do the thing[\s\S]+the edge case is wrong'
-        Invoke-Q $q @('accept', '-Id', 'p') | Out-Null
-        Get-State $q 'p' | Should -Be 'accepted'
+        # accept needs a durable QC receipt: without one the gate refuses and the piece stays in done
+        (Invoke-Q $q @('accept', '-Id', 'p', '-AllowNonGitAcceptance')).Code | Should -Not -Be 0
+        Get-State $q 'p' | Should -Be 'done'
+        # The receipt comes from the tool's own review path: qc-tick writes ACCEPTANCE.json and calls accept with
+        # -AllowNonGitAcceptance (the piece dir is not a Git repo). Only the reviewer worker is a stub, in a copy of bin.
+        $bin = Join-Path $script:Root ('bin-' + [guid]::NewGuid().ToString('n'))
+        Copy-Item -LiteralPath (Join-Path $script:Repo 'bin') -Destination $bin -Recurse
+        @'
+param($To, $Model, $Effort, $Dir, $Files, $Check, $BriefFile, [switch]$Doc, $TimeoutMin)
+Set-Content -LiteralPath (Join-Path $Dir 'VERDICT.txt') -Value "ACCEPT`nReviewed by the test stub." -Encoding utf8NoBOM
+exit 0
+'@ | Set-Content -LiteralPath (Join-Path $bin 'piece.ps1') -Encoding utf8NoBOM
+        $qcLocal = Join-Path $script:Root ('qclocal-' + [guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Force -Path (Join-Path $qcLocal 'AIAgents') | Out-Null
+        $qcCfg = Get-Content -Raw (Join-Path $script:LocalAppData 'AIAgents\routing.json') | ConvertFrom-Json
+        $qcCfg.qc.to = @('stub'); $qcCfg.qc.model = 'fixture'
+        $qcCfg | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $qcLocal 'AIAgents\routing.json') -Encoding utf8NoBOM
+        $saved = $env:LOCALAPPDATA
+        try {
+            $env:LOCALAPPDATA = $qcLocal
+            $qcOut = & $script:Pwsh -NoProfile -NonInteractive -File (Join-Path $bin 'qc-tick.ps1') -Queue $q -Id p 2>&1 | Out-String
+        } finally { $env:LOCALAPPDATA = $saved }
+        $qcOut | Should -Match 'qc p: accepted'
+        Test-Path (Join-Path $q 'qc\p\ACCEPTANCE.json') | Should -BeTrue
+        # accept-piece.py also keeps an acceptance\p.json record, so check the state folders directly
+        Test-Path (Join-Path $q 'accepted\p.json') | Should -BeTrue
+        Test-Path (Join-Path $q 'done\p.json') | Should -BeFalse
     }
     It 'says when the queue is empty and when a slot was asked to stop' {
         $q = New-Q
         (Invoke-Q $q @('status')).Text | Should -Match 'QUEUE EMPTY'
         (Invoke-Q $q @('stop', '-Slot', 's')).Text | Should -Match 'ends after its current piece'
+    }
+    It 'add refuses a Git Bash path in the check' {
+        $q = New-Q
+        $brief = Join-Path $q 'brief.md'; 'path guard test' | Set-Content $brief
+        $bad = Invoke-Q $q @('add', '-Id', 'gitbash', '-To', 'w', '-Model', 'm', '-Effort', 'medium', '-Dir', $q, '-Files', 'a.py', '-Check', 'pwsh -NoProfile -File /c/Users/x/y.ps1', '-BriefFile', $brief)
+        $bad.Code | Should -Not -Be 0
+        $bad.Text | Should -Match 'Git Bash path'
+        Test-Path (Join-Path $q 'pending\gitbash.json') | Should -BeFalse
+
+        $good = Invoke-Q $q @('add', '-Id', 'windows', '-To', 'w', '-Model', 'm', '-Effort', 'medium', '-Dir', $q, '-Files', 'a.py', '-Check', 'pwsh -NoProfile -File C:/Users/x/y.ps1', '-BriefFile', $brief)
+        $good.Code | Should -Be 0
+        Test-Path (Join-Path $q 'pending\windows.json') | Should -BeTrue
+    }
+
+    It 'pack honours -Id and shows file content for a non-git dir' {
+        $q = New-Q
+        $dir = Join-Path $script:Root ([guid]::NewGuid().ToString('n'))
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $brief = Join-Path $q 'brief.md'; 'pack test' | Set-Content $brief
+        $firstFile = Join-Path $dir 'first.txt'; 'first file line' | Set-Content $firstFile
+        $secondFile = Join-Path $dir 'second.txt'; 'second file line' | Set-Content $secondFile
+        Invoke-Q $q @('add', '-Id', 'first', '-To', 'w', '-Model', 'm', '-Dir', $dir, '-Files', 'first.txt', '-Check', 'exit 0', '-BriefFile', $brief) | Out-Null
+        Invoke-Q $q @('add', '-Id', 'second', '-To', 'w', '-Model', 'm', '-Dir', $dir, '-Files', 'second.txt', '-Check', 'exit 0', '-BriefFile', $brief) | Out-Null
+        Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+        $packed = (Invoke-Q $q @('pack', '-Id', 'first')).Text
+        $packed | Should -Match 'first'
+        $packed | Should -Match 'content:'
+        $packed | Should -Match 'first file line'
+        $packed | Should -Not -Match 'second'
+    }
+    Context 'watch and pack' {
+        BeforeAll { function Get-Sig([string]$Q, [string[]]$More) { $r = Invoke-Q $Q (@('watch', '-Once') + $More); $r.Text.Trim() | ConvertFrom-Json } }
+        It 'says low and counts a tagged placeholder as unbriefed, not lined up' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'ph', '-Run', 'exit 1', '-Dir', $q, '-Tag', 'brief') | Out-Null
+            $s = Get-Sig $q @('-LowWater', '1')
+            $s.reasons | Should -Contain 'low'; $s.lined | Should -Be 0; $s.unbriefed | Should -Be 1
+            (Get-Sig $q @('-LowWater', '1', '-Ignore', 'low')).reasons.Count | Should -Be 0
+        }
+        It 'splits a comma-separated Ignore value' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'low-piece', '-Run', 'exit 1', '-Dir', $q) | Out-Null
+            (Get-Sig $q @('-LowWater', '1', '-Ignore', 'low,starved')).reasons | Should -Not -Contain 'low'
+        }
+        It 'ends with exit 10 when a review batch waits' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'a', '-Run', 'exit 0', '-Dir', $q) | Out-Null
+            Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+            $r = Invoke-Q $q @('watch', '-LowWater', '0', '-ReviewBatch', '1')
+            $r.Code | Should -Be 10; ($r.Text.Trim() | ConvertFrom-Json).reasons | Should -Contain 'review'
+            (Invoke-Q $q @('pack')).Text | Should -Match '== a '
+        }
+        It 'reports a failed piece once' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'f', '-Run', 'exit 1', '-Dir', $q, '-MaxAttempts', '1') | Out-Null
+            Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+            (Get-Sig $q @('-LowWater', '0')).failed | Should -Be @('f')
+            (Get-Sig $q @('-LowWater', '0')).reasons | Should -Not -Contain 'failed'
+        }
+        It 'does not report a removed piece as failed' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'removed-piece', '-Run', 'exit 1', '-Dir', $q) | Out-Null
+            Invoke-Q $q @('remove', '-Id', 'removed-piece') | Out-Null
+            $s = Get-Sig $q @('-LowWater', '0')
+            $s.reasons | Should -Not -Contain 'failed'
+            $s.failed | Should -Not -Contain 'removed-piece'
+        }
+        It 'removes a failed piece while keeping its file in failed' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'failed-remove', '-Run', 'exit 1', '-Dir', $q, '-MaxAttempts', '1') | Out-Null
+            Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+            (Invoke-Q $q @('remove', '-Id', 'failed-remove')).Text | Should -Match 'removed failed-remove \(kept in failed\)'
+            $s = Get-Sig $q @('-LowWater', '0')
+            $s.failed | Should -Not -Contain 'failed-remove'
+            Test-Path (Join-Path $q 'failed\failed-remove.json') | Should -BeTrue
+            (Get-Content -Raw (Join-Path $q 'failed\failed-remove.json') | ConvertFrom-Json).removed | Should -BeTrue
+        }
+        It 'reports when removing an id that is nowhere in the queue' {
+            $q = New-Q
+            (Invoke-Q $q @('remove', '-Id', 'missing')).Text | Should -Match 'not pending, done, held or failed'
+        }
+        It 'removes a done piece that will not be reviewed' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'done-remove', '-Run', 'exit 0', '-Dir', $q) | Out-Null
+            Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+            Test-Path (Join-Path $q 'done\done-remove.json') | Should -BeTrue
+            (Invoke-Q $q @('remove', '-Id', 'done-remove')).Text | Should -Match 'removed done-remove \(kept in failed\)'
+            Test-Path (Join-Path $q 'done\done-remove.json') | Should -BeFalse
+            (Get-Content -Raw (Join-Path $q 'failed\done-remove.json') | ConvertFrom-Json).removed | Should -BeTrue
+            (Get-Sig $q @('-LowWater', '0')).reasons | Should -Not -Contain 'review'
+        }
+        It 'puts the piece of a dead slot back and reports the slot' {
+            $q = New-Q
+            Invoke-Q $q @('add', '-Id', 'd', '-Run', 'exit 0', '-Dir', $q, '-Lock', 'L') | Out-Null
+            Move-Item (Join-Path $q 'pending\d.json') (Join-Path $q 'running\d.json')
+            Set-Content (Join-Path $q 'locks\L.lock') ''
+            @{ slot = 'x'; pid = 99999999; host = [Environment]::MachineName; state = 'running'; piece = 'd'; since = [DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content (Join-Path $q 'slots\x.json')
+            $s = Get-Sig $q @('-LowWater', '0')
+            $s.dead | Should -Be @('x'); Get-State $q 'd' | Should -Be 'pending'
+            Test-Path (Join-Path $q 'locks\L.lock') | Should -BeFalse
+            (Get-Sig $q @('-LowWater', '0')).reasons | Should -Be @('noslot')
+        }
+    }
+
+    It 'refuses checks with unset variables but accepts safe variables and assignments' {
+        $q = New-Q
+        $brief = Join-Path $q 'brief.md'; 'guard test' | Set-Content $brief
+        $bad = Invoke-Q $q @('add', '-Id', 'unset', '-To', 'w', '-Model', 'm', '-Dir', $q, '-Files', 'a.py', '-Check', 'Test-Path $SP/x.txt', '-BriefFile', $brief)
+        $bad.Code | Should -Not -Be 0; $bad.Text | Should -Match 'unset variable'; Test-Path (Join-Path $q 'pending\unset.json') | Should -BeFalse
+        $good = Invoke-Q $q @('add', '-Id', 'safe', '-To', 'w', '-Model', 'm', '-Dir', $q, '-Files', 'a.py', '-Check', 'Get-Item C:/x | ForEach-Object { $_.Name }', '-BriefFile', $brief)
+        $good.Code | Should -Be 0
+        $assigned = Invoke-Q $q @('add', '-Id', 'assigned', '-To', 'w', '-Model', 'm', '-Dir', $q, '-Files', 'a.py', '-Check', '$n = 1; exit $n', '-BriefFile', $brief)
+        $assigned.Code | Should -Be 0
+    }
+
+    It 'keeps the same worker for a second failed attempt before escalating' {
+        $q = New-Q
+        'rc-for-m1=1' | Set-Content (Join-Path $q 'brief.md')
+        Invoke-Q $q @('add', '-Id', 'retry-then-escalate', '-To', 'w', '-Model', 'm1', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', (Join-Path $q 'brief.md'), '-Escalate', 'm2', '-MaxAttempts', '4') | Out-Null
+        Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+        Get-Content (Join-Path $q 'gate-calls.txt') | Should -Be @('w m1', 'w m1', 'w m2')
+        Get-State $q 'retry-then-escalate' | Should -Be 'done'
+    }
+
+    It 'steps up immediately when the worker is out of quota' {
+        $q = New-Q
+        'rc-for-m1=2' | Set-Content (Join-Path $q 'brief.md')
+        Invoke-Q $q @('add', '-Id', 'quota-escalate', '-To', 'w', '-Model', 'm1', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', (Join-Path $q 'brief.md'), '-Escalate', 'm2') | Out-Null
+        Invoke-Q $q @('work', '-Slot', 's') | Out-Null
+        Get-Content (Join-Path $q 'gate-calls.txt') | Should -Be @('w m1', 'w m2')
+    }
+
+    It 'refuses missing dirs, missing briefs, and oversized briefs' {
+        $q = New-Q
+        $missingDir = Invoke-Q $q @('add', '-Id', 'missingdir', '-Run', 'exit 0', '-Dir', (Join-Path $q 'nope'))
+        $missingDir.Code | Should -Not -Be 0; $missingDir.Text | Should -Match 'dir does not exist'; Test-Path (Join-Path $q 'pending\missingdir.json') | Should -BeFalse
+        $missingBrief = Invoke-Q $q @('add', '-Id', 'missingbrief', '-To', 'w', '-Model', 'm', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', (Join-Path $q 'no-brief.md'))
+        $missingBrief.Code | Should -Not -Be 0; $missingBrief.Text | Should -Match 'briefFile does not exist'; Test-Path (Join-Path $q 'pending\missingbrief.json') | Should -BeFalse
+        $longBrief = Join-Path $q 'long.md'; ('x' * 4001) | Set-Content $longBrief -NoNewline
+        $oversized = Invoke-Q $q @('add', '-Id', 'oversized', '-To', 'w', '-Model', 'm', '-Dir', $q, '-Files', 'a.py', '-Check', 'exit 0', '-BriefFile', $longBrief)
+        $oversized.Code | Should -Not -Be 0; $oversized.Text | Should -Match '4001'; Test-Path (Join-Path $q 'pending\oversized.json') | Should -BeFalse
+    }
+
+    It 'add refuses jimmy pieces with more than one file' {
+        $q = New-Q
+        $brief = Join-Path $q 'brief.md'; 'small model test' | Set-Content $brief
+        $bad = Invoke-Q $q @('add', '-Id', 'jimmy-many', '-To', 'jimmy', '-Model', 'llama3.1-8b', '-Dir', $q, '-Files', 'a.py,b.py', '-Check', 'exit 0', '-BriefFile', $brief)
+        $bad.Code | Should -Not -Be 0; $bad.Text | Should -Match 'exactly one file'; Test-Path (Join-Path $q 'pending\jimmy-many.json') | Should -BeFalse
+    }
+
+    It 'add refuses jimmy pieces whose existing file exceeds 10000 characters' {
+        $q = New-Q
+        $brief = Join-Path $q 'brief.md'; 'small model test' | Set-Content $brief
+        ('x' * 10001) | Set-Content (Join-Path $q 'large.txt') -NoNewline
+        $bad = Invoke-Q $q @('add', '-Id', 'jimmy-large', '-To', 'jimmy', '-Model', 'llama3.1-8b', '-Dir', $q, '-Files', 'large.txt', '-Check', 'exit 0', '-BriefFile', $brief)
+        $bad.Code | Should -Not -Be 0; $bad.Text | Should -Match '10000'; Test-Path (Join-Path $q 'pending\jimmy-large.json') | Should -BeFalse
+    }
+
+    It 'add refuses jimmy pieces with sensitive names' {
+        $q = New-Q
+        $brief = Join-Path $q 'brief.md'; 'small model test' | Set-Content $brief
+        $bad = Invoke-Q $q @('add', '-Id', 'jimmy-sensitive', '-To', 'jimmy', '-Model', 'llama3.1-8b', '-Dir', $q, '-Files', 'credentials.txt', '-Check', 'exit 0', '-BriefFile', $brief)
+        $bad.Code | Should -Not -Be 0; $bad.Text | Should -Match 'security or privacy'; Test-Path (Join-Path $q 'pending\jimmy-sensitive.json') | Should -BeFalse
     }
 }

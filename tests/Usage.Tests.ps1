@@ -1,12 +1,18 @@
 BeforeAll {
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\accounts.ps1')
+    . (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\settings.ps1')
     . (Join-Path (Split-Path -Parent $PSScriptRoot) 'src\usage.ps1')
     function New-TestAccounts {
+        param([switch]$IncludeOpenCode)
         @(
             _ai-acct-new -Source local -Raw ([pscustomobject]@{ alias = 'ca'; name = 'Alpha'; command = 'claude'; configDir = '%USERPROFILE%\.claude'; id = 'alpha'; match = @('alpha.example', 'old-alpha'); pools = @('Fable') })
             _ai-acct-new -Source local -Raw ([pscustomobject]@{ alias = 'cb'; command = 'claude'; configDir = '%TEMP%\.claude-beta'; id = 'beta'; pools = @('Fable') })
             _ai-acct-new -Source local -Raw ([pscustomobject]@{ alias = 'xa'; command = 'codex'; configDir = '%TEMP%\.codex-a'; label = 'codex xa'; pools = @('gpt-reserve') })
             _ai-acct-new -Source local -Raw ([pscustomobject]@{ alias = 'gm'; name = 'Gem'; command = 'gemini'; envVar = 'GEMINI_HOME'; configDir = '%TEMP%\.gemini' })
+            if ($IncludeOpenCode) {
+                _ai-acct-new -Source local -Raw ([pscustomobject]@{ alias = 'oc'; command = 'opencode'; configDir = (Join-Path $TestDrive 'opencode'); id = 'opencode' })
+                _ai-acct-new -Source local -Raw ([pscustomobject]@{ alias = 'foo'; command = 'foo'; configDir = (Join-Path $TestDrive 'foo'); id = 'foo' })
+            }
         )
     }
 }
@@ -37,6 +43,23 @@ Describe 'Usage grid completeness' {
 }
 
 Describe 'Account data' {
+    It 'recognises OpenCode accounts by command while keeping unknown commands as other' {
+        Mock Get-AiAccount { New-TestAccounts -IncludeOpenCode }
+        $accounts = @(Get-AiAccount)
+        $openCode = $accounts | Where-Object Alias -eq 'oc'
+        $unknown = $accounts | Where-Object Alias -eq 'foo'
+        $openCode.Kind | Should -Be 'opencode'
+        $unknown.Kind | Should -Be 'other'
+    }
+    It 'maps a configured Claude account to its display label' {
+        $env:AIAGENTS_CLAUDE_ACCOUNT_LABELS = '{"alpha":"ca"}'
+        try {
+            _ai-claude-display-label 'claude alpha' | Should -Be 'claude ca'
+            _ai-claude-display-label 'claude other' | Should -Be 'claude other'
+        } finally {
+            Remove-Item Env:\AIAGENTS_CLAUDE_ACCOUNT_LABELS -ErrorAction SilentlyContinue
+        }
+    }
     It 'derives provider, display and kind from the data alone' {
         $a = New-TestAccounts
         ($a | Where-Object Alias -eq 'ca').Provider | Should -Be 'claude alpha'

@@ -58,7 +58,10 @@ Describe 'AI PowerShell app composition' {
         $env:AIAGENTS_TAB = '1'
         Mock Test-AiSilent { $false }
         Mock _ai-invoke-terminal-args { }
+        Mock Get-Command { $null }
         Mock Get-Command { [pscustomobject]@{Source='wt.exe'} } -ParameterFilter { $Name -eq 'wt.exe' }
+        Mock Get-Command { [pscustomobject]@{Source='node.exe'} } -ParameterFilter { $Name -eq 'node.exe' }
+        Mock Get-Command { [pscustomobject]@{Source='pwsh.exe'} } -ParameterFilter { $Name -eq 'pwsh.exe' }
     }
     It 'creates only one compact native footer pane' {
         Mock _ai-footer-when-focused { }
@@ -69,7 +72,7 @@ Describe 'AI PowerShell app composition' {
     It 'redraws the log pane when a worker or quota changes' {
         $root = [pscustomobject]@{Pid=101;Under=$null;TabPid=11;Brand='claude';Model='Opus';For='work';Orphan=$false}
         $worker = [pscustomobject]@{Pid=102;Under=[pscustomobject]@{Pid=101};TabPid=11;Brand='codex';Model='Astra';For='work';Orphan=$false}
-        $usage = [pscustomobject]@{Subscriptions=@([pscustomobject]@{Provider='codex work';SessionPct=$null;SessionLeft='';WeeklyPct=5;WeeklyLeft='7d';Active=$true;Pools=@()})}
+        $usage = [pscustomobject]@{Subscriptions=@([pscustomobject]@{Provider='codex cj';SessionPct=$null;SessionLeft='';WeeklyPct=5;WeeklyLeft='7d';Active=$true;Pools=@()})}
         $first = _ai-panel-shape -Agents @($root) -UsageGrid $usage -Sessions @()
         $withWorker = _ai-panel-shape -Agents @($root,$worker) -UsageGrid $usage -Sessions @()
         $usage.Subscriptions[0].WeeklyPct = 6
@@ -127,8 +130,8 @@ Describe 'AI PowerShell app composition' {
     }
     It 'routes aitab through the same app entry point' {
         Mock Start-AiShell { }
-        Start-AiTab -Name 'Codex session' -Launch work
-        Should -Invoke Start-AiShell -Times 1 -Exactly -ParameterFilter { $Name -eq 'Codex session' -and $Launch -eq 'work' }
+        Start-AiTab -Name 'Codex session' -Launch cj
+        Should -Invoke Start-AiShell -Times 1 -Exactly -ParameterFilter { $Name -eq 'Codex session' -and $Launch -eq 'cj' }
         Should -Invoke _ai-invoke-terminal-args -Times 0 -Exactly
     }
 }

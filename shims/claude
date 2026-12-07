@@ -1,8 +1,0 @@
-#!/bin/sh
-# Piece-gate shim (claude) for Git Bash. Same rule as claude.cmd.
-here=$(cd "$(dirname "$0")" && pwd)
-python -I "$here/ai_gate_check.py" claude "$@"
-[ $? -eq 2 ] && exit 2
-real=$(which -a claude 2>/dev/null | grep -v -F "$here/" | head -n 1)
-[ -n "$real" ] && exec "$real" "$@"
-echo "claude: not found on PATH" >&2; exit 127

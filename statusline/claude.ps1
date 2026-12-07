@@ -32,11 +32,7 @@ $raw = [Console]::In.ReadToEnd()
 try { $ctx = $raw | ConvertFrom-Json } catch { $ctx = $null }
 
 $E = [char]27
-# Strip C0/C1 control characters (ESC, CSI, BEL, ...) from untrusted text so a
-# model name, tab name or agents.json row cannot inject terminal escapes.
-function _sl_clean($text) { if ($null -eq $text) { return '' }; "$text" -replace '[\x00-\x1f\x7f-\x9f]', '' }
-# Colour wrapper: only $text is cleaned; the escape codes are our own.
-function C([string]$code, [string]$text) { "$E[${code}m$(_sl_clean $text)$E[0m" }
+function C([string]$code, [string]$text) { "$E[${code}m$text$E[0m" }
 
 $now = Get-Date
 $stateDir = Join-Path $env:LOCALAPPDATA 'AIAgents'
@@ -165,7 +161,7 @@ if ($ctx.rate_limits) {
 $claudePid = 0
 $myTabPid = 0
 $sessId = "$($ctx.session_id)"
-$identFile = if ($sessId) { Join-Path $stateDir ("ident-" + ($sessId -replace '[^a-zA-Z0-9_-]','_') + '.json') } else { $null }
+$identFile = if ($sessId) { Join-Path $stateDir "ident-$sessId.json" } else { $null }
 $haveIdent = $false
 if ($identFile) {
     try {
@@ -246,8 +242,8 @@ if ($env:AIAGENTS_HOSTED -and $env:AIAGENTS_OWNER_PID -and $sessId) {
     # The same shell-owned renderer now displays this data for every AI.
     exit 0
 }
-$model = if ($ctx.model.display_name) { _sl_clean $ctx.model.display_name } else { 'claude' }
-$dir = if ($ctx.workspace.current_dir) { _sl_clean (Split-Path -Leaf $ctx.workspace.current_dir) } else { '' }
+$model = if ($ctx.model.display_name) { $ctx.model.display_name } else { 'claude' }
+$dir = if ($ctx.workspace.current_dir) { Split-Path -Leaf $ctx.workspace.current_dir } else { '' }
 $pct = if ($null -ne $ctx.context_window.used_percentage) { [int]$ctx.context_window.used_percentage } else { $null }
 
 $parts = @((C '38;5;140' $model))
@@ -334,9 +330,9 @@ if ($showAgents) {
                 if ($snapAge -lt [double]::PositiveInfinity -and $ageSec -gt 0 -and -not $r.Started) { $ageSec += [int]$snapAge }   # only an Age-derived value is frozen at snapshot time
                 $underPid = if ($null -ne $r.UnderPid) { [int]$r.UnderPid } elseif ($r.Under -and $null -ne $r.Under.Pid) { [int]$r.Under.Pid } else { 0 }
                 $list.Add([pscustomobject]@{
-                    Pid = [int]$r.Pid; Brand = (_sl_clean $r.Brand); Origin = (_sl_clean $r.Origin); Model = (_sl_clean $r.Model)
-                    TabPid = $(if ($r.TabPid) { [int]$r.TabPid } else { $null }); For = (_sl_clean $r.For)
-                    Orphan = [bool]$r.Orphan; OrphanOf = (_sl_clean $r.OrphanOf); UnderPid = $underPid; AgeSec = $ageSec
+                    Pid = [int]$r.Pid; Brand = "$($r.Brand)"; Origin = "$($r.Origin)"; Model = "$($r.Model)"
+                    TabPid = $(if ($r.TabPid) { [int]$r.TabPid } else { $null }); For = "$($r.For)"
+                    Orphan = [bool]$r.Orphan; OrphanOf = "$($r.OrphanOf)"; UnderPid = $underPid; AgeSec = $ageSec
                 })
             } catch { }   # one odd row must never blank the whole status line
         }
@@ -602,7 +598,7 @@ if ($subList.Count) {
     $pctC = { param($p) if ($null -eq $p) { '38;5;240' } elseif ($p -ge 95) { '38;5;203' } elseif ($p -ge 75) { '38;5;179' } else { '38;5;108' } }
     $rightRows.Add(@{ a = (C '38;5;240' ('{0,-13}{1,-9}{2}' -f 'usage', 'session', 'weekly')); n = 40 })
     foreach ($ent in $subList.Values) {
-        $prov = (_sl_clean ('{0} {1}' -f $ent.Brand, $ent.Acct)).Trim()
+        $prov = ('{0} {1}' -f $ent.Brand, $ent.Acct).Trim()
         $st = if ($null -eq $ent.SessionPct) { '   -' } else { ('{0,3}%' -f $ent.SessionPct) }
         $wt = if ($null -eq $ent.WeeklyPct) { '   -' } else { ('{0,3}%' -f $ent.WeeklyPct) }
         $idle = if (-not $ent.Active) { ' idle' } else { '' }
@@ -611,10 +607,9 @@ if ($subList.Count) {
         $a = (C $provCol ('{0,-13}' -f $prov)) + (C (& $pctC $ent.SessionPct) $st) + (C '38;5;240' (' {0,-4}' -f $ent.SessionLeft)) + (C (& $pctC $ent.WeeklyPct) $wt) + (C '38;5;240' (' {0,-4}' -f $ent.WeeklyLeft)) + (C '38;5;240' $idle)
         $rightRows.Add(@{ a = $a; n = $txt.Length })
         foreach ($p in $ent.Pools) {
-            $lft = if ($p.Left) { "($(_sl_clean $p.Left))" } else { '' }
-            $pName = _sl_clean $p.Name
-            $txt2 = ('   {0,-12}{1,3}%  {2}' -f $pName, $p.Pct, $lft)
-            $a2 = (C '38;5;44' ('   {0,-12}' -f $pName)) +(C (& $pctC $p.Pct) ('{0,3}%' -f $p.Pct)) + (C '38;5;240' ('  {0}' -f $lft))
+            $lft = if ($p.Left) { "($($p.Left))" } else { '' }
+            $txt2 = ('   {0,-12}{1,3}%  {2}' -f $p.Name, $p.Pct, $lft)
+            $a2 = (C '38;5;44' ('   {0,-12}' -f $p.Name)) + (C (& $pctC $p.Pct) ('{0,3}%' -f $p.Pct)) + (C '38;5;240' ('  {0}' -f $lft))
             if ($p.Note) { $a2 += (C '38;5;71' (" $($p.Note)")) }
             $rightRows.Add(@{ a = $a2; n = $txt2.Length })
         }

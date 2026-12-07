@@ -34,12 +34,12 @@ test('streaming growth keeps the same time (prefix key)',()=>{
 });
 test('lines that only start alike keep their own times',()=>{
  let t=new Date(2026,9,14,1,0,0);const s=new RowStamper({now:()=>t});
- assert.equal(s.stamp('Bash(cd /c/src/aiagents; git status)'),'01:00:00');
+ assert.equal(s.stamp('Bash(cd /c/Work/AIAgents; git status)'),'01:00:00');
  t=new Date(2026,9,14,1,3,0);
- assert.equal(s.stamp('Bash(cd /c/src/aiagents; git log -1)'),'01:03:00');
+ assert.equal(s.stamp('Bash(cd /c/Work/AIAgents; git log -1)'),'01:03:00');
  // a long-finished shorter line is not mistaken for streaming growth
  t=new Date(2026,9,14,1,9,0);
- assert.equal(s.stamp('Bash(cd /c/src/aiagents; git status) && more'),'01:09:00');
+ assert.equal(s.stamp('Bash(cd /c/Work/AIAgents; git status) && more'),'01:09:00');
 });
 test('rendered row: stamp after bullet, ANSI + columns preserved, width accounted',async()=>{
  const t=await screen('\x1b[32m●\x1b[0m \x1b[1mbold\x1b[0m text\r\n· spinner\r\n• codex line');
