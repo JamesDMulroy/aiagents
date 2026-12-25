@@ -117,3 +117,15 @@ def test_ipv6_is_limited_by_its_64_and_mapped_loopback_is_a_proxy(tmp_path):
     assert s.rate_wait("/token", "2001:db8:1:3::1", now=11.0) == 0
     head = [(b"cf-connecting-ip", b"203.0.113.7")]
     assert s._ip({"headers": head, "client": ("::ffff:127.0.0.1", 1)}) == "203.0.113.7"
+
+
+def test_a_cdn_edge_listed_as_trusted_names_the_real_caller(tmp_path):
+    head = [(b"cf-connecting-ip", b"203.0.113.7")]
+    edge = {"headers": head, "client": ("198.51.100.4", 1)}
+    assert _server(tmp_path, {})._ip(edge) == "198.51.100.4"
+    cfg = {"oauth": {"issuer": "https://gw.example", "accounts": ["a"], "ip_allow": "off",
+                     "password_file": str(tmp_path / "pw.json"),
+                     "trusted_proxies": ["127.0.0.0/8", "198.51.100.0/24"]}}
+    s = _load().OAuth(cfg, tmp_path, audit=lambda *a, **k: None)
+    assert s._ip(edge) == "203.0.113.7"
+    assert s._ip({"headers": head, "client": ("192.0.2.9", 1)}) == "192.0.2.9"
