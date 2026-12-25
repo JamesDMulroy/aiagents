@@ -1,0 +1,28 @@
+# forge-preview: branch and PR previews inside the forge, at /<owner>/<repo>/preview/<branch>/.
+# Template: install.sh fills the @NAME@ values from its settings. Reads the bare repos read-only.
+[Unit]
+Description=forge-preview (branch and PR site previews for the forge at @GIT_HOST@)
+After=network.target forgejo.service
+
+[Service]
+@SLICE_LINE@
+ExecStart=/usr/bin/python3 -I @PREFIX@/forge_preview.py
+Environment=FP_GIT_HOST=@GIT_HOST@ FP_LISTEN=127.0.0.1:3110 FP_REPOS=/srv/forge-repos FP_CACHE=/var/cache/forge-preview GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 HOME=/nonexistent
+EnvironmentFile=-/etc/forge-preview/env
+DynamicUser=yes
+CacheDirectory=forge-preview
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+# The forge's data folder is 0750; mount only the bare repos, read-only, at a path the
+# dynamic user can reach, instead of opening the whole folder.
+BindReadOnlyPaths=@FORGE_DATA@/repos:/srv/forge-repos
+InaccessiblePaths=-/etc/forgejo -@FORGE_DATA@/data@HIDE_PATHS@
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

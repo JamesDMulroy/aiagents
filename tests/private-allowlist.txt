@@ -1,0 +1,1 @@
+# Repo-relative paths (one per line) that tests/test_no_private_literals.py skips. Keep this list empty; "#" starts a comment.

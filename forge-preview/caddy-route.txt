@@ -1,0 +1,11 @@
+	# forge-preview begin (AIAgents/forge-preview; install.sh rewrites this block)
+	# /<owner>/<repo>/preview/<branch>/ shows the repo's site; /-/preview/ lists every site.
+	# First path segments the forge reserves for itself never match.
+	@forge_preview {
+		method GET HEAD
+		path_regexp ^/[^/]+/[^/]+/preview(/|$)
+		not path_regexp ^/(api|user|assets|explore|admin|org|repo|-|avatars|attachments|login|notifications)/
+	}
+	reverse_proxy @forge_preview 127.0.0.1:3110
+	reverse_proxy /-/preview* 127.0.0.1:3110
+	# forge-preview end

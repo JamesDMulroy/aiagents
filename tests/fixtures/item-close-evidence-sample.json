@@ -1,0 +1,80 @@
+{
+  "items": {
+    "S1": [
+      "s1-a",
+      "s1-b"
+    ],
+    "S2": [
+      "s2-a"
+    ],
+    "S3": [
+      "s3-a"
+    ]
+  },
+  "evidence": {
+    "s1-a": {
+      "worked": true,
+      "qc": true,
+      "pushed": true,
+      "verified": true,
+      "acceptedHash": "123456789abc",
+      "currentHash": "123456789abc",
+      "note": "The completed piece has matching accepted and current state, with its work, quality review, publication, and verification recorded as complete."
+    },
+    "s1-b": {
+      "worked": true,
+      "qc": true,
+      "pushed": true,
+      "verified": true,
+      "acceptedHash": "abcdef123456",
+      "currentHash": "abcdef123456",
+      "note": "The completed piece has matching accepted and current state, with its work, quality review, publication, and verification recorded as complete."
+    },
+    "s2-a": {
+      "worked": true,
+      "qc": true,
+      "pushed": true,
+      "verified": true,
+      "acceptedHash": "aaaaaaaaaaaa",
+      "currentHash": "bbbbbbbbbbbb",
+      "note": "The piece passed its recorded checks, but the current state differs from the accepted state and therefore remains visible for close review."
+    },
+    "s3-a": {
+      "worked": true,
+      "qc": true,
+      "pushed": true,
+      "verified": false,
+      "acceptedHash": "fedcba654321",
+      "currentHash": "fedcba654321",
+      "note": "The piece has matching state hashes and completed work checks, while final verification remains explicitly incomplete."
+    }
+  },
+  "records": {
+    "S1": {
+      "listComplete": true,
+      "leadSteps": [
+        {
+          "id": "review-note",
+          "evidence": "note filed 2026-12-04"
+        },
+        {
+          "id": "live-check",
+          "evidence": "page loaded, wording checked"
+        }
+      ]
+    },
+    "S2": {
+      "listComplete": true,
+      "leadSteps": []
+    },
+    "S3": {
+      "listComplete": false,
+      "leadSteps": [
+        {
+          "id": "live-check",
+          "evidence": ""
+        }
+      ]
+    }
+  }
+}

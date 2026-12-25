@@ -1,0 +1,2 @@
+# Shell scripts run on Linux machines: LF on every checkout and every add.
+*.sh text eol=lf

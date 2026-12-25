@@ -1,0 +1,14 @@
+{
+  "_help": "Which worker, model and effort the queue uses for each task level, cheapest first. This default is empty: with empty ladders each piece runs on the worker and model it was added with, and with no QC reviewer pieces are accepted without review. To set your own, copy this file to %LOCALAPPDATA%\\AIAgents\\routing.json and fill it in; that copy wins. A ladder entry is \"worker:model\" using a key in workers, for example [\"local:small-model\", \"cloud:mid-model\", \"cloud:large-model\"]. workers maps those keys to worker names accepted by piece.ps1 -To. A failed piece moves one step up its ladder. noSecurityWork lists workers that must never get files whose names match securityNames. qc.to lists the workers that review finished pieces, tried in order. qc.rules contains owner-selected local rule or instruction file paths; relative paths resolve against the routing config directory. Missing configured files prevent acceptance.",
+  "workers": {},
+  "levels": {
+    "1": { "what": "docs, markup, fixtures", "effort": "low", "ladder": [] },
+    "2": { "what": "one file of logic or one test", "effort": "medium", "ladder": [] },
+    "3": { "what": "2-3 files, or a fix after a rejection", "effort": "medium", "ladder": [] }
+  },
+  "level1Files": "\\.(md|txt|html?|css|json|ya?ml|svg)$",
+  "noSecurityWork": [],
+  "harnessQueues": [],
+  "securityNames": "(?i)(auth|login|passw|secret|token|credential|crypt|session|oauth|csrf|captcha|privacy|\\.env|\\.keys)",
+  "qc": { "to": [], "model": "", "effort": "low", "rules": [], "leadReviewers": [] }
+}

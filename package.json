@@ -1,0 +1,8 @@
+{
+  "name": "ai-powershell-host",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Provider-neutral terminal host for AI PowerShell",
+  "scripts": { "test": "node --test tests/terminal-host.test.cjs" },
+  "dependencies": { "@xterm/headless": "5.5.0", "node-pty": "1.1.0" }
+}
