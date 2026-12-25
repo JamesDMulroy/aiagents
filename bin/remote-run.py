@@ -2,6 +2,7 @@
 # Linux worker runner for remote-gate jobs.
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -126,6 +127,9 @@ def main():
         key = str(data["key"])
         keep_hours = data.get("keepHours", 48)
         min_free = float(data.get("minFreeGB", 2.0))
+        seg = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+        if not seg.fullmatch(key) or not all(seg.fullmatch(s) for s in str(data["repo"]).split("/")):
+            raise ValueError("invalid piece key or repo name")
         mirror = root / "mirror" / (str(data["repo"]) + ".git")
         wt = root / "wt" / key
         base_file = root / "wt" / (key + ".base")
@@ -135,7 +139,10 @@ def main():
         owner = str(data.get("user") or "")
         if owner:
             # This account reads a working tree that another account owns.
-            os.environ.update({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"})
+            # Trust only this piece's two folders, not every folder on the host.
+            os.environ.update({"GIT_CONFIG_COUNT": "2",
+                               "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": mirror.as_posix(),
+                               "GIT_CONFIG_KEY_1": "safe.directory", "GIT_CONFIG_VALUE_1": wt.as_posix()})
         gate_env = dict(os.environ)
         for name, value in (data.get("env") or {}).items():
             gate_env[str(name)] = str(value)

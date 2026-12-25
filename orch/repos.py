@@ -4,7 +4,8 @@ without a shell round trip. The repositories are the ones the company Git host s
 
 Settings in /etc/orch/config.json: repo_roots ["/srv/git/repos"] (required; each holds <owner>/<name>.git),
 repo_user "git" (git runs as this user when the gateway is root; "" = as the gateway itself),
-repo_author_email "orch@localhost".
+repo_author_email "orch@localhost", repo_commit_protected ["main", "master"] (branches repo_commit refuses:
+those take reviewed merges only; [] = none).
 """
 import asyncio, os, shutil, tempfile
 from pathlib import Path
@@ -15,6 +16,7 @@ def register(mcp, cfg: dict, audit, who):
     user = cfg.get("repo_user", "git")
     email = cfg.get("repo_author_email", "orch@localhost")
     cap = int(cfg.get("max_return_chars", 20000))
+    protected = {str(b).lower() for b in cfg.get("repo_commit_protected", ["main", "master"])}
     as_user = ["runuser", "-u", user, "--"] if user and hasattr(os, "geteuid") and os.geteuid() == 0 else []
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_GLOBAL": "/dev/null", "HOME": tempfile.gettempdir()}
 
@@ -32,9 +34,13 @@ def register(mcp, cfg: dict, audit, who):
             raise ValueError(f"bad ref {ref!r}")
         return ref
 
+    def trusted() -> list[str]:
+        """Git trusts only the served repositories, never every folder on the host."""
+        return [x for r in roots if r.is_dir() for d in sorted(r.glob("*/*.git")) for x in ("-c", f"safe.directory={d}")]
+
     async def git(*args, timeout: int = 60) -> tuple[int, bytes]:
         p = await asyncio.create_subprocess_exec(
-            *as_user, "git", "-c", "safe.directory=*", *args, env=env, cwd="/", stdin=asyncio.subprocess.DEVNULL,
+            *as_user, "git", *trusted(), *args, env=env, cwd="/", stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
         try:
             out, _ = await asyncio.wait_for(p.communicate(), timeout)
@@ -97,6 +103,8 @@ def register(mcp, cfg: dict, audit, who):
         """Search the code of a repository at a ref. Returns `path:line:text` lines. query is plain text unless
         regex=True (extended regex). path limits the search to a folder or a pattern such as `*.py`."""
         audit("repo_search", repo=repo, query=query[:200], path=path, ref=ref)
+        if not query or len(query) > 300:
+            return {"error": "query must be 1 to 300 characters"}
         r = ref_ok(ref)
         code, out = await git("--git-dir", str(find(repo)), "grep", "-n", "-I", "-E" if regex else "-F",
                               *(["-i"] if ignore_case else []), "-e", query, r, *(["--", path] if path else []), timeout=45)
@@ -131,8 +139,11 @@ def register(mcp, cfg: dict, audit, who):
         clone the repository with run() instead. Returns the new commit hash."""
         bare = find(repo)
         audit("repo_commit", repo=repo, branch=branch, files=sorted(files), delete=list(delete), message=message[:200])
-        if (await git("check-ref-format", "--branch", branch))[0] != 0 or branch.startswith("-"):
+        if branch.startswith("-") or (await git("check-ref-format", "--branch", branch))[0] != 0:
             return {"error": f"bad branch name {branch!r}"}
+        _, head = await git("--git-dir", str(bare), "symbolic-ref", "--short", "HEAD")
+        if branch.lower() in protected | {head.decode("utf-8", "replace").strip().lower()}:
+            return {"error": f"{branch!r} takes reviewed merges only; commit to another branch (for example staging)"}
         if not message.strip() or not (files or delete):
             return {"error": "a message and at least one file or deletion are required"}
         tmp = Path(tempfile.mkdtemp(prefix="orch-commit-"))

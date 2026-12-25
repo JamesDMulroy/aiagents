@@ -141,6 +141,7 @@ class OAuth:
     def _save(self):
         now = _now()
         self.db["tokens"] = {k: v for k, v in self.db["tokens"].items() if v["exp"] > now}
+        self.db["spent"] = {k: v for k, v in self.db.get("spent", {}).items() if v["exp"] > now}
         write_private(self.store, self.db)
         self.db_mtime = self.store.stat().st_mtime_ns
 
@@ -391,11 +392,19 @@ class OAuth:
                 return _err("invalid_grant", description="PKCE check failed")
             return self._issue(c["account"], client["id"])
         if grant == "refresh_token":
-            rec = self.db["tokens"].pop(_h(f.get("refresh_token", "")), None)   # rotated: the old one is gone
+            self._reload()
+            key = _h(f.get("refresh_token", ""))
+            rec = self.db["tokens"].pop(key, None)                               # rotated: the old one is gone
             if not rec or rec["kind"] != "refresh" or rec["exp"] < _now() or rec["client"] != client["id"]:
-                if rec:
+                old = self.db.get("spent", {}).get(key)
+                if old:     # a refresh token used twice was copied: end every token of that sign-in
+                    self.db["tokens"] = {k: v for k, v in self.db["tokens"].items()
+                                         if (v["client"], v["account"]) != (old["client"], old["account"])}
+                    self.audit("oauth_refresh_reuse", account=old["account"], client=old["client"])
+                if rec or old:
                     self._save()
                 return _err("invalid_grant")
+            self.db.setdefault("spent", {})[key] = {"client": rec["client"], "account": rec["account"], "exp": rec["exp"]}
             return self._issue(rec["account"], client["id"])
         return _err("unsupported_grant_type")
 
