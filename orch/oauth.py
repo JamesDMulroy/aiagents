@@ -13,7 +13,9 @@ Settings, under "oauth" in /etc/orch/config.json (only issuer is required):
   issuer "https://orch.example.com", accounts [names offered on the sign-in page; default: the path-token
   accounts], redirect_hosts ["chatgpt.com", "chat.openai.com"], access_ttl_s, refresh_ttl_s,
   password_file "/etc/orch/password.json", ip_allow "off" | "log" | "enforce" (default "log"),
-  prefix_url "https://openai.com/chatgpt-connectors.json", client_ip_header "cf-connecting-ip".
+  prefix_url "https://openai.com/chatgpt-connectors.json", client_ip_header "cf-connecting-ip",
+  rate_limits {"/register": [calls, seconds], "/token": [calls, seconds]} per caller address (0 calls = no
+  limit), trusted_proxies ["127.0.0.0/8", "::1/128"]: only these may name the caller in client_ip_header.
 
 Owner commands (on the server; nothing secret is printed):
   python3 oauth.py set-password     ask for the sign-in password twice and store its scrypt hash
@@ -106,6 +108,11 @@ class OAuth:
         self.db, self.db_mtime = {"clients": {}, "tokens": {}}, None
         self.pending, self.codes = {}, {}          # short-lived, memory only
         self.fails = []                            # (time, ip) of wrong passwords
+        # calls allowed per address: {path: [count, seconds]}; a count of 0 switches that limit off
+        self.rate = {"/register": [60, 3600], "/token": [60, 60], **o.get("rate_limits", {})}
+        self.proxies = [ipaddress.ip_network(n) for n in o.get("trusted_proxies", ["127.0.0.0/8", "::1/128"])]
+        self.rate_notes = {}
+        self.calls = {}                            # (path, ip) -> times of recent calls
         self.nets, self.nets_tried, self.ip_noted = [], 0.0, {}
         self._load_nets()
         if not self.nets and self.ip_mode != "off":      # first start: fetch now so nobody is refused for a missing list
@@ -202,7 +209,7 @@ class OAuth:
         if time.time() - self.nets_tried > 6 * 3600:
             self.nets_tried = time.time()
             asyncio.get_running_loop().create_task(self._refresh_nets())
-        raw = dict(scope["headers"]).get(self.ip_header, b"").decode("latin-1").strip()
+        raw = self._ip(scope)
         try:
             ip = ipaddress.ip_address(raw)
             ok = any(ip in n for n in self.nets if n.version == ip.version)
@@ -219,6 +226,62 @@ class OAuth:
             return True
         await Response("forbidden", status_code=403)(scope, receive, send)
         return False
+
+    # ------------------------------------------------------------ call limits
+    def _ip(self, scope) -> str:
+        """The caller's address. The forwarded header counts only when a trusted proxy sent it and it is a real address."""
+        peer = str((scope.get("client") or ["-"])[0])
+        try:
+            near = ipaddress.ip_address(peer)
+            near = getattr(near, "ipv4_mapped", None) or near
+            if not any(near in n for n in self.proxies):
+                return str(near)
+            raw = dict(scope["headers"]).get(self.ip_header, b"").decode("latin-1").strip()
+            far = ipaddress.ip_address(raw)
+            return str(getattr(far, "ipv4_mapped", None) or far)
+        except ValueError:
+            return peer
+
+    @staticmethod
+    def _bucket(ip: str) -> str:
+        """What a limit counts against: an IPv4 address, or the /64 an IPv6 address sits in."""
+        try:
+            a = ipaddress.ip_address(ip)
+        except ValueError:
+            return ip
+        return ip if a.version == 4 else str(ipaddress.ip_network((int(a) >> 64 << 64, 64)).network_address) + "/64"
+
+    def rate_wait(self, path: str, ip: str, now: float = None) -> int:
+        """0 = this call may go on (and is counted); otherwise the seconds until the address may call again."""
+        count, window = self.rate.get(path, [0, 0])
+        if count <= 0:
+            return 0
+        now = time.time() if now is None else now
+        ip = self._bucket(ip)
+        recent = [t for t in self.calls.get((path, ip), []) if now - t < window]
+        if len(recent) >= count:
+            self.calls[(path, ip)] = recent
+            if self.rate_noted(path, ip, now):
+                self.audit("oauth_rate_limited", account="-", ip=ip, path=path)
+            return max(1, int(window - (now - recent[0])) + 1)
+        if len(self.calls) > 5000:                  # bounded: drop addresses with nothing recent, then the oldest half
+            self.calls = {k: v for k, v in self.calls.items() if now - v[-1] < self.rate.get(k[0], [0, 0])[1]}
+            if len(self.calls) > 5000:
+                keep = sorted(self.calls, key=lambda k: self.calls[k][-1])[len(self.calls) // 2:]
+                self.calls = {k: self.calls[k] for k in keep}
+        self.calls[(path, ip)] = recent + [now]
+        return 0
+
+    def rate_noted(self, path: str, ip: str, now: float) -> bool:
+        """True once per address, path and hour, so a flood writes one audit line and not thousands."""
+        key = (path, ip)
+        if now - self.rate_notes.get(key, 0) <= 3600:
+            return False
+        if len(self.rate_notes) > 5000:
+            keep = sorted(self.rate_notes, key=self.rate_notes.get)[len(self.rate_notes) // 2:]
+            self.rate_notes = {k: self.rate_notes[k] for k in keep}
+        self.rate_notes[key] = now
+        return True
 
     # ------------------------------------------------------------ entry point used by the gateway
     async def route(self, scope, receive, send):
@@ -241,6 +304,12 @@ class OAuth:
             return None
         if path in ("/token", "/register") and not await self.ip_gate(scope, receive, send):
             return True
+        if path in self.rate:
+            wait = self.rate_wait(path, self._ip(scope))
+            if wait:
+                await JSONResponse({"error": "slow_down", "error_description": "too many calls from this address"},
+                                   status_code=429, headers={"Retry-After": str(wait), **NO_STORE})(scope, receive, send)
+                return True
         await self.app(dict(scope, path=path, raw_path=path.encode()), receive, send)
         return True
 
@@ -358,7 +427,7 @@ class OAuth:
         if f.get("action") != "approve":
             del self.pending[req_id]
             return self._back(p, error="access_denied")
-        ip = request.headers.get(self.ip_header.decode(), "") or (request.client.host if request.client else "")
+        ip = self._ip(request.scope)
         self.fails = [(t, a) for t, a in self.fails if now - t < 900]
         if sum(1 for _, a in self.fails if a == ip) >= 5 or len(self.fails) >= 30:
             return _page('<p class="err">Too many wrong passwords. Wait 15 minutes and start again.</p>', 429)
