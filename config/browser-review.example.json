@@ -1,0 +1,15 @@
+{
+  "reviewer": "external-browser",
+  "verdicts": [
+    "accept",
+    "reject"
+  ],
+  "kinds_needing_review": [
+    "page",
+    "ui",
+    "user-facing-text"
+  ],
+  "kinds_without_review": [
+    "backend"
+  ]
+}

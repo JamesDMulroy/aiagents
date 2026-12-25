@@ -1,0 +1,34 @@
+{
+  "_about": "Copy to machines.json in the AIAgents folder under LOCALAPPDATA (or point env AIAGENTS_MACHINES at it). One entry per machine that runs pieces for the control machine. See docs/REMOTE-GATE.md.",
+  "_placement": "thisMachine is the id of the machine this file is on. available lists the workers that exist on a machine (no list: all). A helper lives on one machine; a piece with that helper only runs in a slot of that machine. See bin/placement.ps1.",
+  "thisMachine": "box-a",
+  "helpers": { "browser-review": { "machine": "box-a" } },
+  "machines": {
+    "box-a": {
+      "ssh": "box-a",
+      "kind": "windows",
+      "root": "C:/remote-slots",
+      "shell": "pwsh",
+      "gate": "C:/Tools/AIAgents/bin/piece.ps1",
+      "gateShell": "pwsh",
+      "available": ["worker-a", "worker-b"],
+      "to": "worker-b",
+      "model": "model-b",
+      "minutes": 20,
+      "remoteCheck": true,
+      "sshOptions": []
+    },
+    "box-b": {
+      "ssh": "box-b",
+      "kind": "linux",
+      "root": "/var/lib/remote-slots",
+      "shell": "python3",
+      "gate": "/usr/local/bin/piece-gate",
+      "user": "agents",
+      "workers": { "worker-a": "account-1", "worker-b": "account-2" },
+      "models": { "model-a": "model-a-server-name" },
+      "minutes": 25,
+      "remoteCheck": false
+    }
+  }
+}

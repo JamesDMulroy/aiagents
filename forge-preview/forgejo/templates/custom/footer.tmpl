@@ -1,0 +1,22 @@
+{{/* forge-preview: adds a "Preview" button to repo pages that have a site (AIAgents/forge-preview). */}}
+<script>
+(() => {
+  const slot = document.querySelector('.repo-header .repo-buttons');
+  if (!slot || !/^\/[^/]+\/[^/]+/.test(location.pathname)) return;
+  fetch('/-/preview/has?path=' + encodeURIComponent(location.pathname), {credentials: 'same-origin'})
+    .then((r) => (r.ok ? r.json() : null))
+    .then((d) => {
+      if (!d || !d.url) return;
+      const a = document.createElement('a');
+      a.href = d.url;
+      a.target = '_blank';
+      a.rel = 'noopener';
+      a.className = 'ui small basic button';
+      a.id = 'forge-preview-button';
+      a.title = 'Open the site from ' + d.ref;
+      a.textContent = 'Preview ' + d.ref;
+      slot.prepend(a);
+    })
+    .catch(() => {});
+})();
+</script>

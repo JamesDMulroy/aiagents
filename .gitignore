@@ -1,0 +1,18 @@
+# local state lives in %LOCALAPPDATA%\AiAgents, never in the repo
+*.bak
+*.bak-*
+*.tmp
+.vscode/
+.tmp/
+node_modules/
+__pycache__/
+testResults.xml
+.piece-run.log
+
+# Private working data: never part of the product
+_scratch/
+_tmp/
+reserve-personal-*/
+
+# Local vendor CLI installed independently of this source tree
+/tools/ant/ant.exe
