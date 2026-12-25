@@ -74,6 +74,67 @@ def run(child_job, kernel, owner):
                 child.wait(timeout=10)
 
 
+def created(kernel, process):
+    """Creation time of a process as a FILETIME integer, or None."""
+    times = (ctypes.c_uint64 * 4)()
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.c_void_p] * 4
+    if not kernel.GetProcessTimes(process, *(ctypes.byref(times, 8*i) for i in range(4))):
+        return None
+    return times[0]
+
+
+def is_venv_launcher(kernel, process):
+    """True when the process is this virtual environment's own python.exe stub.
+
+    In a virtual environment on Windows, python.exe is a small launcher that
+    starts the real interpreter as its child, so the caller is one step further up.
+    """
+    if sys.prefix == sys.base_prefix:
+        return False
+    size = wintypes.DWORD(32768)
+    name = ctypes.create_unicode_buffer(size.value)
+    kernel.QueryFullProcessImageNameW.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+    if not kernel.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(size)):
+        return False
+    try:
+        return os.path.samefile(name.value, sys.executable)
+    except OSError:
+        return False
+
+
+def parent_of(process):
+    """Process id of the parent recorded for a process, or 0."""
+    info = (ctypes.c_void_p * 6)()      # PROCESS_BASIC_INFORMATION; the last field is the parent id
+    nt = ctypes.WinDLL("ntdll")
+    nt.NtQueryInformationProcess.argtypes = [
+        wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.c_void_p]
+    if nt.NtQueryInformationProcess(process, 0, ctypes.byref(info), ctypes.sizeof(info), None):
+        return 0
+    return info[5] or 0
+
+
+def find_owner(kernel, started):
+    """Handle of the caller whose creation time is `started`, or None.
+
+    The caller is the parent, or the grandparent when the parent is the
+    virtual environment's launcher stub. Nothing else is accepted.
+    """
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    pid = os.getppid()
+    for hop in range(2):
+        process = kernel.OpenProcess(0x101000, False, pid) if pid else None
+        if not process:
+            return None
+        if created(kernel, process) == started:
+            return process
+        launcher = hop == 0 and is_venv_launcher(kernel, process)
+        pid = parent_of(process) if launcher else 0
+        kernel.CloseHandle(process)
+    return None
+
+
 def main():
     child_job = runpy.run_path(str(Path(__file__).with_name("hidden-worker.pyw")))["child_job"]
     # The guard is held until broker exit, including forced termination.
@@ -81,18 +142,10 @@ def main():
     kernel.GetCurrentProcess.restype = wintypes.HANDLE
     if not kernel.AssignProcessToJobObject(guard, kernel.GetCurrentProcess()):
         raise ctypes.WinError(ctypes.get_last_error())
-    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    owner = kernel.OpenProcess(0x101000, False, os.getppid())
+    owner = find_owner(kernel, int(sys.argv[1]))
     if not owner:
         return 125
     try:
-        times = (ctypes.c_uint64 * 4)()
-        kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.c_void_p] * 4
-        if not kernel.GetProcessTimes(owner, *(ctypes.byref(times, 8*i) for i in range(4))):
-            return 125
-        if times[0] != int(sys.argv[1]):
-            return 125
         kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         if kernel.WaitForSingleObject(owner, 0) != 258:
             return 125
