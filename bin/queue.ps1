@@ -634,7 +634,8 @@ function Save-PieceCommit {
     if ($Q -and (Test-Path -LiteralPath (Join-Path $Q 'close.json') -PathType Leaf)) { return }
     if (-not $P.dir -or $P.run -or -not $P.files) { return }
     $inside = @(Invoke-QueueGit -Directory $P.dir -Arguments @('rev-parse', '--is-inside-work-tree'))
-    if ($global:LASTEXITCODE -ne 0 -or $inside[0] -ne 'true') { return }
+    # A folder outside Git is a normal case, not a failure: do not leak Git's exit code.
+    if ($global:LASTEXITCODE -ne 0 -or $inside[0] -ne 'true') { $global:LASTEXITCODE = 0; return }
     $pieceFiles = @($P.files)
     $changed = @(Invoke-QueueGit -Directory $P.dir -Arguments (@('status', '--porcelain', '--') + $pieceFiles))
     if ($global:LASTEXITCODE -ne 0 -or -not $changed.Count) { return }

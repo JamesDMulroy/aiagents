@@ -29,7 +29,10 @@ while ($true) {
       foreach ($l in $job) { if ($l -match "^([A-Z]+)=(.*)$") { $v[$matches[1]] = $matches[2].Trim().Trim("'").Trim('"') } }
       if ($v.ACCT -notin 'cj','cf') { $v.ACCT = 'cj' }
       $d = "$root\$id"; $t = Get-Tok
-      git -c http.extraHeader="Authorization: token $t" clone -q -b $v.BRANCH "$($runnerCloneBase.TrimEnd('/'))/$($v.REPO).git" $d 2>$null; $t = $null
+      # The token travels in the environment, never on a command line other processes can read.
+      $env:GIT_CONFIG_COUNT = '1'; $env:GIT_CONFIG_KEY_0 = 'http.extraHeader'; $env:GIT_CONFIG_VALUE_0 = "Authorization: token $t"; $t = $null
+      try { git clone -q -b $v.BRANCH "$($runnerCloneBase.TrimEnd('/'))/$($v.REPO).git" $d 2>$null }
+      finally { Remove-Item Env:GIT_CONFIG_COUNT, Env:GIT_CONFIG_KEY_0, Env:GIT_CONFIG_VALUE_0 -ErrorAction SilentlyContinue }
       & ssh -o BatchMode=yes $tunnelServer "cat $runnerSpoolDir/leadpc/$id.brief; rm -f $runnerSpoolDir/leadpc/$id.brief" | Set-Content "$d.brief" -Encoding utf8
       & ssh -o BatchMode=yes $tunnelServer "test -f $runnerSpoolDir/leadpc/$id.input && cat $runnerSpoolDir/leadpc/$id.input && rm -f $runnerSpoolDir/leadpc/$id.input" | Set-Content "$d\INPUT.md" -Encoding utf8
       $chk = $v.CHECK.Replace('"','\"'); $a = "-NoProfile -File `"$pieceScript`" -To $($v.ACCT) -Model $($v.MODEL) -Dir `"$d`" -Files `"$($v.FILES)`" -Check `"$chk`" -BriefFile `"$d.brief`""

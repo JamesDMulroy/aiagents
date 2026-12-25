@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """orch gateway - one MCP endpoint through which an outside orchestrator (ChatGPT) drives every machine.
 
-  ChatGPT --https--> /k/<account token>/mcp   MCP tools: nodes, run, job, job_kill, read_file, write_file, guide
-  ChatGPT --https--> /mcp                     the same tools behind OAuth sign-in (orch/oauth.py), when "oauth" is set
+  ChatGPT --https--> /mcp                     MCP tools behind OAuth sign-in (orch/oauth.py), when "oauth" is set
+  ChatGPT --https--> /k/<account token>/mcp   the same tools by a token in the address; only when "path_tokens" is true
   node agents --https--> /node/<node token>/… long-poll channel; each PC dials OUT, nothing listens on a PC
 
 The node "server" is this host (commands run here, as the service user). Every other node is a machine
@@ -32,7 +32,7 @@ MAX_RETURN = int(cfg.get("max_return_chars", 20000))
 (STATE / "jobs").mkdir(parents=True, exist_ok=True)
 AUDIT.parent.mkdir(parents=True, exist_ok=True)
 
-PATH_TOKENS = bool(cfg.get("path_tokens", True))   # false = /k/<token>/mcp is closed, only the OAuth /mcp remains
+PATH_TOKENS = bool(cfg.get("path_tokens", False))  # true = /k/<token>/mcp is open as well as the OAuth /mcp (off unless set)
 API_KEYS_FILE = cfg.get("api_keys_file", "/etc/orch/apikeys.json")  # Bearer sk-orch-… store; re-read per request
 # The node register: {token: node name}, merged over cfg["nodes"] and re-read when it changes, so a new
 # machine joins by adding one line here and starting its node agent; the gateway is not restarted.
@@ -400,7 +400,7 @@ async def app(scope, receive, send):
     if len(parts) == 4:
         kind, token, rest = parts[1], parts[2], "/" + parts[3]
         table = (ACCOUNTS if PATH_TOKENS else {}) if kind == "k" else node_tokens() if kind == "node" else {}
-        name = next((v for k, v in table.items() if secrets.compare_digest(k, token)), None)
+        name = next((v for k, v in table.items() if secrets.compare_digest(k.encode(), token.encode())), None)
         if name:
             inner = dict(scope, path=rest, raw_path=rest.encode())
             if kind == "k":

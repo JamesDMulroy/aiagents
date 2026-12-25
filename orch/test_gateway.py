@@ -88,7 +88,7 @@ def main():
     (tmp / "seed" / "src" / "a.py").write_text("def hello():\n    return 'needle'\n")
     for c in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "first"], ["push", "-q", "origin", "HEAD:main"]):
         sh("git", *c, cwd=tmp / "seed")
-    cfg = {"accounts": {"pathtoken": "acct-a"}, "nodes": {}, "listen_port": port, "state_dir": str(tmp / "state"),
+    cfg = {"accounts": {"pathtoken": "acct-a"}, "path_tokens": True, "nodes": {}, "listen_port": port, "state_dir": str(tmp / "state"),
            "audit_log": str(tmp / "audit.jsonl"), "guide": str(tmp / "guide.md"), "repo_roots": [str(tmp / "repos")],
            "repo_user": os.environ.get("TEST_REPO_USER", ""),      # e.g. git: exercise the run-as-another-user path (root only)
            "oauth": {"issuer": base, "accounts": ["acct-a", "acct-b"], "password_file": str(tmp / "password.json"),
@@ -153,6 +153,7 @@ def main():
         check("repo_commit: new file on the branch", "B = 1" in tool(base, k, "repo_file", {"repo": "own/demo", "path": "src/b.py", "ref": "feature/x"}).get("content", ""))
         check("repo_commit: default branch untouched", "error" in tool(base, k, "repo_file", {"repo": "own/demo", "path": "src/b.py"}))
         check("repo_commit: path escape refused", "error" in tool(base, k, "repo_commit", {"repo": "own/demo", "branch": "feature/x", "message": "m", "files": {"../x": "1"}}))
+        check("repo_commit: main takes reviewed merges only", "reviewed merges" in tool(base, k, "repo_commit", {"repo": "own/demo", "branch": "main", "message": "m", "files": {"z.txt": "1"}}).get("error", ""))
         check("repo_log", "add b" in tool(base, k, "repo_log", {"repo": "own/demo", "ref": "feature/x"}).get("text", ""))
         check("repo_show diff", "+B = 1" in tool(base, k, "repo_show", {"repo": "own/demo", "commit": "main..feature/x"}).get("text", ""))
 
@@ -249,6 +250,7 @@ def main():
         tok2 = json.loads(b)
         check("refresh: new pair", s == 200 and tok2.get("access_token") not in ("", None, access))
         check("refresh: old refresh token is dead", call(base, "/token", {"grant_type": "refresh_token", "refresh_token": tok["refresh_token"], "client_id": cid})[0] == 400)
+        check("refresh: a replayed token ends that sign-in", mcp(base, "/mcp", "tools/list", token=tok2["access_token"])[0] == 401)
         check("refresh: unknown client refused", call(base, "/token", {"grant_type": "refresh_token", "refresh_token": tok2["refresh_token"], "client_id": "c_x"})[0] == 401)
         check("revoke", call(base, "/revoke", {"token": tok2["access_token"], "client_id": cid})[0] == 200
               and mcp(base, "/mcp", "tools/list", token=tok2["access_token"])[0] == 401)

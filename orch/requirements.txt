@@ -1,0 +1,2 @@
+# The gateway is written for the 1.x line of the MCP SDK (FastMCP).
+mcp>=1.30.0,<2

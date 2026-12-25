@@ -121,7 +121,7 @@ def can_read(cookie, owner, repo):
 # ---------- git ----------
 
 def git(rd, *args, timeout=30):
-    p = subprocess.run(["git", "-c", "safe.directory=*", "--git-dir", rd, *args],
+    p = subprocess.run(["git", "-c", f"safe.directory={rd}", "--git-dir", rd, *args],
                        capture_output=True, timeout=timeout)
     return p.stdout.decode("utf-8", "replace") if p.returncode == 0 else None
 
@@ -222,7 +222,7 @@ def extract(owner, repo, rd, sha, root):
         tmp = f"{dest}.tmp-{secrets.token_hex(4)}"
         os.makedirs(tmp)
         tree = f"{sha}:{root}" if root else sha
-        proc = subprocess.Popen(["git", "-c", "safe.directory=*", "--git-dir", rd, "archive", "--format=tar", tree],
+        proc = subprocess.Popen(["git", "-c", f"safe.directory={rd}", "--git-dir", rd, "archive", "--format=tar", tree],
                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         try:
             with tarfile.open(fileobj=proc.stdout, mode="r|") as tar:
