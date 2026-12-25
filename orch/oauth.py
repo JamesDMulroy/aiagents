@@ -16,6 +16,9 @@ Settings, under "oauth" in /etc/orch/config.json (only issuer is required):
   prefix_url "https://openai.com/chatgpt-connectors.json", client_ip_header "cf-connecting-ip",
   rate_limits {"/register": [calls, seconds], "/token": [calls, seconds]} per caller address (0 calls = no
   limit), trusted_proxies ["127.0.0.0/8", "::1/128"]: only these may name the caller in client_ip_header.
+  Behind a CDN the gateway sees the CDN edge as the caller (the local proxy passes it on), so add the
+  CDN's published ranges to trusted_proxies and let only the CDN reach the proxy; otherwise limits are
+  counted per edge address, not per caller.
 
 Owner commands (on the server; nothing secret is printed):
   python3 oauth.py set-password     ask for the sign-in password twice and store its scrypt hash
