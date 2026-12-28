@@ -261,7 +261,7 @@ def safe_file(base, parts):
 # ---------- rewriting ----------
 
 _ATTR = re.compile(r"""(\s(?:href|src|action|poster|formaction|data-src)\s*=\s*)(["']?)/(?![/\\])""", re.I)
-_SRCSET = re.compile(r"""(\ssrcset\s*=\s*)(["'])(.*?)\2""", re.I | re.S)
+_SRCSET = re.compile(r"""(\ssrcset\s*=\s*)(?:(")([^"]*)"|(')([^']*)')""", re.I)
 _CSSURL = re.compile(r"""(url\(\s*["']?)/(?![/\\])""", re.I)
 _IMPORT = re.compile(r"""(@import\s+["'])/(?![/\\])""", re.I)
 
@@ -276,13 +276,15 @@ def rewrite_html(text, prefix):
 
     def srcset(m):
         items = []
-        for item in m.group(3).split(","):
+        quote = m.group(2) or m.group(4)
+        value = m.group(3) if m.group(2) else m.group(5)
+        for item in value.split(","):
             lead = item[:len(item) - len(item.lstrip())]
             body = item.lstrip()
             if body.startswith("/") and not body.startswith("//"):
                 body = prefix + body
             items.append(lead + body)
-        return m.group(1) + m.group(2) + ",".join(items) + m.group(2)
+        return m.group(1) + quote + ",".join(items) + quote
 
     return rewrite_css(_SRCSET.sub(srcset, text), prefix)
 

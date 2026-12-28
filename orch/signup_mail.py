@@ -37,8 +37,8 @@ def _plain_text(part):
 
 
 def _html_text(value, blank_anchors=False):
-    value = re.sub(r"<script\b[^>]*>.*?</script\s*>", " ", value, flags=re.I | re.S)
-    value = re.sub(r"<style\b[^>]*>.*?</style\s*>", " ", value, flags=re.I | re.S)
+    value = re.sub(r"<script\b[^>]*>.*?</script\b[^>]*>", " ", value, flags=re.I | re.S)
+    value = re.sub(r"<style\b[^>]*>.*?</style\b[^>]*>", " ", value, flags=re.I | re.S)
     if blank_anchors:
         value = _ANCHOR.sub(" ", value)
     return html.unescape(_TAG.sub(" ", value))
