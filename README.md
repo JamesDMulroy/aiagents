@@ -1,4 +1,8 @@
-# AI PowerShell
+# AIAgents
+
+AIAgents is a free toolkit for Windows that shows and controls the AI command-line tools running on your PC (Claude Code, Codex, OpenCode and others): which ones are running and in which tab, how much quota each account has left, scheduled tasks, and cleanup of stray processes. It installs as a PowerShell module with a Windows Terminal profile called AI PowerShell. Open source, MIT license; see [LICENSE](LICENSE).
+
+## AI PowerShell
 
 AI PowerShell is the custom shell application in this repository. It uses native PowerShell 7 in Windows Terminal and adds process ownership, a compact agent/usage pane, account launchers, and scheduled work. The Terminal profile starts `bin/aipwsh-init.ps1`, which loads the standard PowerShell profiles before the AI module. The native working pane retains Windows Terminal's scrollbar and normal key handling.
 
@@ -7,7 +11,7 @@ AI PowerShell is the custom shell application in this repository. It uses native
 You need Windows 10 or 11, PowerShell 7, Windows Terminal, Git and Python 3 with `pythonw.exe` on the PATH. Node.js is needed only for the footer pane.
 
 ```powershell
-git clone <clone address shown on this page> aiagents
+git clone https://git.summitflux.com/summitflux-engineering/aiagents.git aiagents
 cd aiagents
 .\install.ps1 -WhatIf    # shows what would change, changes nothing
 .\install.ps1
